@@ -19,7 +19,7 @@ import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-const WEB_URL: string = (Constants.expoConfig?.extra?.webUrl as string | undefined) ?? 'https://vibify.vercel.app';
+const WEB_URL: string = (Constants.expoConfig?.extra?.webUrl as string | undefined) ?? 'https://music-vibify.vercel.app';
 const WEB_ORIGIN = new URL(WEB_URL).origin;
 const AUTH_REDIRECT = 'vibify://auth';
 const BG = '#05090c';

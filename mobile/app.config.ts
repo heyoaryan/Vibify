@@ -3,10 +3,10 @@ import type { ExpoConfig } from 'expo/config';
 /**
  * The website the app shows. Set VIBIFY_WEB_URL in eas.json (per build profile)
  * or in your shell for `npx expo start`. Must be the deployed Vercel URL, e.g.
- * https://vibify.vercel.app — the app loads it in a full-screen WebView, so the
+ * https://music-vibify.vercel.app — the app loads it in a full-screen WebView, so the
  * website and the app always stay identical.
  */
-const WEB_URL = (process.env.VIBIFY_WEB_URL ?? 'https://vibify.vercel.app').replace(/\/+$/, '');
+const WEB_URL = (process.env.VIBIFY_WEB_URL ?? 'https://music-vibify.vercel.app').replace(/\/+$/, '');
 
 const BG = '#05090c';
 
@@ -57,8 +57,10 @@ const config: ExpoConfig = {
       },
     ],
   ],
+  owner: 'veducore',
   extra: {
     webUrl: WEB_URL,
+    eas: { projectId: '8a87856f-ea77-4881-86de-0adf6592c13a' },
   },
 };
 

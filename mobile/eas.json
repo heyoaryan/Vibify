@@ -6,7 +6,7 @@
   "build": {
     "base": {
       "env": {
-        "VIBIFY_WEB_URL": "https://vibify.vercel.app"
+        "VIBIFY_WEB_URL": "https://music-vibify.vercel.app"
       }
     },
     "preview": {
