@@ -14,14 +14,14 @@ const config: ExpoConfig = {
   name: 'Vibify',
   slug: 'vibify',
   scheme: 'vibify',
-  version: '1.2.0',
+  version: '1.2.1',
   orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'dark',
   backgroundColor: BG,
   ios: {
     bundleIdentifier: 'com.veducore.vibify',
-    buildNumber: '4',
+    buildNumber: '5',
     supportsTablet: true,
     infoPlist: {
       // Keep music playing with the screen locked / app in background
@@ -31,7 +31,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.veducore.vibify',
-    versionCode: 4,
+    versionCode: 5,
     adaptiveIcon: {
       backgroundColor: BG,
       foregroundImage: './assets/android-icon-foreground.png',

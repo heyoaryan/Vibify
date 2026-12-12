@@ -1,0 +1,20 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+index ee83be1..88ee5b4 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+@@ -32,6 +32,15 @@ class AudioMediaSessionCallback(
+             add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+             add(Player.COMMAND_SEEK_TO_NEXT)
+           }
++          // Vibify: Media3 1.9's in-process notification controller keeps a stale
++          // timeline and crashes the app ("Invalid PlayerInfo update, old index: N
++          // (count=N+1), new index = N+1") when the player moves to the next item.
++          // That check only runs for controllers with COMMAND_GET_TIMELINE, and this
++          // controller doesn't need the timeline (expo-audio builds its own
++          // notification; duration/position use COMMAND_GET_CURRENT_MEDIA_ITEM).
++          if (session.isMediaNotificationController(controller)) {
++            remove(Player.COMMAND_GET_TIMELINE)
++          }
+         }
+         .build()
+ 
