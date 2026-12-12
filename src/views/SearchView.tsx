@@ -5,9 +5,10 @@ import { usePlayer } from '../player';
 import type { Song } from '../types';
 import { Artwork } from '../components/Artwork';
 import { formatTime } from '../lib';
-import { searchSongs, getArtistSongs } from '../saavn';
+import { searchSongs, getArtistSongs, searchSongsPage, searchCollections, type Collection } from '../saavn';
 import { getCachedSearch, setCachedSearch } from '../searchCache';
-import { ALL_SONGS } from '../data';
+import { getLikedSongs } from '../likes';
+import { CollectionShelf } from '../components/CollectionCard';
 
 interface SpeechRecognitionLike {
   continuous: boolean;
@@ -93,11 +94,17 @@ const GENRES = [
 // ─── Module-level search cache ────────────────────────────────────────────────
 const _searchCache = new Map<string, Song[]>();
 
-// Precompute searchable text for ALL_SONGS
-const _searchableSongs = ALL_SONGS.map(song => ({
-  song,
-  hay: `${song.title} ${song.artist} ${song.album} ${song.genre}`.toLowerCase(),
-}));
+// Instant local matches come from the user's liked songs (real tracks)
+function searchableSongs() {
+  return getLikedSongs().map(song => ({
+    song,
+    hay: `${song.title} ${song.artist} ${song.album} ${song.genre}`.toLowerCase(),
+  }));
+}
+
+// Remember the last search so coming back from an album/artist restores it
+let _lastQuery = '';
+const PAGE_SIZE = 30;
 
 // ─── Skeleton rows ────────────────────────────────────────────────────────────
 const SkeletonRows = memo(function SkeletonRows({ count }: { count: number }) {
@@ -197,8 +204,12 @@ const RecentItem = memo(function RecentItem({
 
 // ─── Main view ────────────────────────────────────────────────────────────────
 export const SearchView = memo(function SearchView() {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(_lastQuery);
   const [results, setResults] = useState<Song[]>([]);
+  const [collections, setCollections] = useState<{ albums: Collection[]; artists: Collection[]; playlists: Collection[] } | null>(null);
+  const [page, setPage] = useState(1);
+  const [totalRemote, setTotalRemote] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
@@ -248,7 +259,7 @@ export const SearchView = memo(function SearchView() {
   const localSearch = useCallback((text: string, limit = 20) => {
     const terms = text.toLowerCase().split(/\s+/).filter(t => t.length >= 2);
     if (!terms.length) return [];
-    return _searchableSongs
+    return searchableSongs()
       .map(({ song, hay }) => {
         let score = 0;
         for (const t of terms) {
@@ -269,8 +280,8 @@ export const SearchView = memo(function SearchView() {
     if (_searchCache.has('__browse__')) return;
     setBrowseLoading(true);
     Promise.all([
-      searchSongs('trending hindi songs 2025', 8),
-      searchSongs('trending english songs 2025', 8),
+      searchSongs(`trending hindi songs ${new Date().getFullYear()}`, 8),
+      searchSongs(`trending english songs ${new Date().getFullYear()}`, 8),
       searchSongs('kpop bts blackpink', 6),
     ])
       .then(([hindi, english, kpop]) => {
@@ -327,10 +338,20 @@ export const SearchView = memo(function SearchView() {
   // ── Search effect — local instant + debounced remote ─────────────────────
   useEffect(() => {
     const q = query.trim();
+    _lastQuery = query;
+    setPage(1);
+    setTotalRemote(0);
     if (!q) {
-      setResults([]); setSearched(false); setLoading(false);
+      setResults([]); setSearched(false); setLoading(false); setCollections(null);
       return;
     }
+
+    // Artists / albums / playlists for this query (debounced with the song search)
+    let collCancelled = false;
+    const collTimer = setTimeout(() => {
+      searchCollections(q).then(c => { if (!collCancelled) setCollections(c); });
+      searchSongsPage(q, 1, PAGE_SIZE).then(r => { if (!collCancelled) setTotalRemote(r.total); });
+    }, 300);
 
     if (abortRef.current) { abortRef.current(); abortRef.current = null; }
 
@@ -348,7 +369,7 @@ export const SearchView = memo(function SearchView() {
           _searchCache.set(q, next); setCachedSearch(q, next); setResults(next);
         }).catch(() => {});
       }
-      return;
+      return () => { collCancelled = true; clearTimeout(collTimer); };
     }
 
     if (!localResults.length) setLoading(true);
@@ -390,10 +411,29 @@ export const SearchView = memo(function SearchView() {
 
     return () => {
       cancelled = true;
+      collCancelled = true;
+      clearTimeout(collTimer);
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
+
+  // ── Load more: next page of the full JioSaavn catalog ─────────────────────
+  const loadMore = useCallback(async () => {
+    const q = query.trim();
+    if (!q || loadingMore) return;
+    setLoadingMore(true);
+    const next = page + 1;
+    const r = await searchSongsPage(q, next, PAGE_SIZE);
+    setLoadingMore(false);
+    if (query.trim() !== q) return;
+    setPage(next);
+    if (r.total) setTotalRemote(r.total);
+    if (!r.songs.length) { setTotalRemote(0); return; }
+    setResults(prev => deduplicateSongs([...prev, ...r.songs]));
+  }, [query, page, loadingMore]);
+
+  const hasMore = totalRemote > page * PAGE_SIZE;
 
   // ── Input handlers ────────────────────────────────────────────────────────
 
@@ -740,6 +780,15 @@ export const SearchView = memo(function SearchView() {
         </div>
       )}
 
+      {/* ── Artists / albums / playlists ── */}
+      {query.trim() && collections && (
+        <>
+          <CollectionShelf title="Artists" items={collections.artists} />
+          <CollectionShelf title="Albums" items={collections.albums} />
+          <CollectionShelf title="Playlists" items={collections.playlists} />
+        </>
+      )}
+
       {/* ── Results ── */}
       {showResults && (
         <section>
@@ -754,9 +803,23 @@ export const SearchView = memo(function SearchView() {
                 return 'Results';
               })()}
             </h2>
-            <span className="text-xs text-ink-500">{results.length} songs</span>
+            <span className="text-xs text-ink-500">
+              {totalRemote > results.length ? `${results.length} of ${totalRemote.toLocaleString()} songs` : `${results.length} songs`}
+            </span>
           </div>
           <div className="space-y-1">{resultRows}</div>
+          {hasMore && (
+            <div className="flex justify-center py-5">
+              <button
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-semibold text-ink-100 transition hover:bg-white/[0.08] disabled:opacity-60"
+              >
+                {loadingMore && <Loader2 size={15} className="animate-spin" />}
+                {loadingMore ? 'Loading…' : 'Load more songs'}
+              </button>
+            </div>
+          )}
         </section>
       )}
     </div>

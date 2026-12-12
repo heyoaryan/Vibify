@@ -1,21 +1,16 @@
 /**
- * Liked Songs — local-first with Supabase cross-device sync.
+ * Liked Songs — local-first with cross-device sync through Vibify's backend
+ * (Neon Postgres via /api/data).
  *
- * Local writes happen instantly (localStorage + in-memory).
- * Supabase writes are fire-and-forget — they never block the UI.
- *
- * On sign-in, loadLikesFromSupabase() merges the remote liked list with the
- * local one so the same account shows the same liked songs on every device.
- *
- * Supabase table: liked_songs
- *   (user_id, song_id, title, artist, album, year, duration, hue, hue2,
- *    src, genre, image_url, liked_at)
+ * Local writes happen instantly (localStorage + in-memory); server writes are
+ * fire-and-forget and never block the UI. On sign-in, loadLikesFromServer()
+ * merges the account's liked list with the local one.
  */
 
 import { useEffect, useState } from 'react';
 import type { Song } from './types';
-import { getCurrentUser } from './auth';
-import { supabase } from './supabase';
+import { getCurrentUser, onAuthChange } from './auth';
+import { api } from './api';
 
 const STORAGE_KEY = 'vibify_liked_songs_v1';
 
@@ -43,102 +38,77 @@ function notify() {
   _listeners.forEach(fn => fn());
 }
 
-// ── Supabase fetch (called once on sign-in) ──────────────────────────────────
+// ── Server sync ──────────────────────────────────────────────────────────────
+
+type LikeRow = {
+  song_id: string; title: string; artist: string; album: string | null; year: number | null;
+  duration: number | null; hue: number | null; hue2: number | null; src: string | null;
+  genre: string | null; image_url: string | null; provider: string | null;
+};
 
 /**
- * Fetch this user's liked songs from Supabase and merge with the local list.
- * Remote wins on conflict (same song_id → keep it in the liked list).
- * Called from App.tsx whenever the auth state changes to a real user.
+ * Fetch this user's liked songs and merge with the local list.
+ * Songs liked on this device while offline are pushed up to the server.
  */
-export async function loadLikesFromSupabase(): Promise<void> {
+export async function loadLikesFromServer(): Promise<void> {
   const user = getCurrentUser();
   if (user.isGuest) return;
 
   try {
-    const { data, error } = await supabase
-      .from('liked_songs')
-      .select('song_id, title, artist, album, year, duration, hue, hue2, src, genre, image_url')
-      .eq('user_id', user.id)
-      .order('liked_at', { ascending: false });
-
-    if (error || !data) return;
-
-    const remote: Song[] = data.map(row => ({
-      id:       row.song_id as string,
-      title:    row.title as string,
-      artist:   row.artist as string,
-      album:    (row.album as string) ?? '',
-      year:     (row.year as number) ?? 0,
-      duration: (row.duration as number) ?? 0,
-      hue:      (row.hue as number) ?? 200,
-      hue2:     (row.hue2 as number) ?? 220,
-      src:      (row.src as string) ?? '',
-      genre:    (row.genre as string) ?? '',
-      imageUrl: (row.image_url as string | null) ?? undefined,
+    const { likes } = await api<{ likes: LikeRow[] }>('data', { query: { action: 'likes' } });
+    const remote: Song[] = likes.map(row => ({
+      id:       row.song_id,
+      title:    row.title,
+      artist:   row.artist,
+      album:    row.album ?? '',
+      year:     row.year ?? 0,
+      duration: row.duration ?? 0,
+      hue:      row.hue ?? 200,
+      hue2:     row.hue2 ?? 220,
+      src:      row.src ?? '',
+      genre:    row.genre ?? '',
+      imageUrl: row.image_url ?? undefined,
+      provider: (row.provider as Song['provider']) ?? undefined,
     }));
 
-    // Merge: combine remote + local, dedupe by id (remote order preserved first)
+    const remoteIds = new Set(remote.map(s => s.id));
+    const localOnly = _liked.filter(s => !remoteIds.has(s.id));
+    localOnly.forEach(s => syncLike(s));
+
     const seen = new Set<string>();
     const merged: Song[] = [];
-    for (const song of [...remote, ..._liked]) {
-      if (!seen.has(song.id)) {
-        seen.add(song.id);
-        merged.push(song);
-      }
+    for (const song of [...localOnly, ...remote]) {
+      if (!seen.has(song.id)) { seen.add(song.id); merged.push(song); }
     }
-
     _liked = merged;
     save(_liked);
     notify();
   } catch {
-    // Silent fail — local data is the source of truth offline
+    // Offline — local data stays the source of truth until next sign-in/refresh
   }
 }
 
-// ── Supabase sync (fire-and-forget) ─────────────────────────────────────────
+/** @deprecated kept for old imports */
+export const loadLikesFromSupabase = loadLikesFromServer;
 
-async function syncLikeToSupabase(song: Song): Promise<void> {
-  const user = getCurrentUser();
-  if (user.isGuest) return;
-
-  try {
-    await supabase.from('liked_songs').upsert(
-      {
-        user_id:   user.id,
-        song_id:   song.id,
-        title:     song.title,
-        artist:    song.artist,
-        album:     song.album ?? '',
-        year:      song.year ?? 0,
-        duration:  song.duration ?? 0,
-        hue:       song.hue ?? 200,
-        hue2:      song.hue2 ?? 220,
-        src:       song.src ?? '',
-        genre:     song.genre ?? '',
-        image_url: song.imageUrl ?? null,
-        liked_at:  new Date().toISOString(),
-      },
-      { onConflict: 'user_id,song_id' },
-    );
-  } catch {
-    // Silent fail — local store already updated
-  }
+function syncLike(song: Song): void {
+  if (getCurrentUser().isGuest) return;
+  api('data', { body: { action: 'like', song } }).catch(() => {});
 }
 
-async function syncUnlikeToSupabase(songId: string): Promise<void> {
-  const user = getCurrentUser();
-  if (user.isGuest) return;
-
-  try {
-    await supabase
-      .from('liked_songs')
-      .delete()
-      .eq('user_id', user.id)
-      .eq('song_id', songId);
-  } catch {
-    // Silent fail
-  }
+function syncUnlike(songId: string): void {
+  if (getCurrentUser().isGuest) return;
+  api('data', { body: { action: 'unlike', songId } }).catch(() => {});
 }
+
+// Clear this device's copy when the account signs out / switches
+onAuthChange((signedIn) => {
+  if (!signedIn) {
+    _liked = [];
+    save(_liked);
+    notify();
+  }
+});
 
 // ── Public API ───────────────────────────────────────────────────────────────
 
@@ -158,7 +128,7 @@ export function likeSong(song: Song): void {
   _liked = [song, ..._liked];
   save(_liked);
   notify();
-  syncLikeToSupabase(song);
+  syncLike(song);
 }
 
 /** Unlike a song. No-op if not liked. */
@@ -167,7 +137,7 @@ export function unlikeSong(songId: string): void {
   _liked = _liked.filter(s => s.id !== songId);
   save(_liked);
   notify();
-  syncUnlikeToSupabase(songId);
+  syncUnlike(songId);
 }
 
 /** Toggle liked state. Returns the new state. */

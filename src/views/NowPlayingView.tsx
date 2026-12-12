@@ -492,7 +492,6 @@ export function NowPlayingView() {
     repeat, shuffle, togglePlay, next, prev,
     seek, cycleRepeat, toggleShuffle, queue, index, jumpToQueueItem,
   } = usePlayer();
-  const { navigate } = useNav();
   const closeOverlay = useNowPlayingClose();
   const { isLiked, toggle: toggleLike } = useLikes();
 

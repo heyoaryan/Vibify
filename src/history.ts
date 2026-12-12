@@ -4,12 +4,8 @@
  * Local-first: everything is written to localStorage instantly so it works
  * offline and survives page reloads with zero latency.
  *
- * Supabase sync: when a user is signed in, plays and time are also upserted
- * to two tables (created lazily via the Supabase client — no migration needed
- * if the tables don't exist yet; writes are silently skipped on error):
- *
- *   play_history  (user_id, song_id, title, artist, image_url, hue, played_at)
- *   listen_stats  (user_id, total_seconds, updated_at)
+ * Server sync: when a user is signed in, plays and listening time are also
+ * sent to Vibify's backend (/api/data → Neon tables play_history, listen_stats).
  *
  * Public API
  * ──────────
@@ -23,8 +19,8 @@
 
 import { useEffect, useState } from 'react';
 import type { Song } from './types';
-import { getCurrentUser } from './auth';
-import { supabase } from './supabase';
+import { getCurrentUser, onAuthChange } from './auth';
+import { api } from './api';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -95,103 +91,75 @@ function notifyStats() {
   _statsListeners.forEach((fn) => fn());
 }
 
-// ─── Supabase fetch (on login) ────────────────────────────────────────────────
+// ─── Server fetch (on login) ──────────────────────────────────────────────────
 
-/**
- * Fetch this user's play history from Supabase and merge it with the local
- * list.  Called once when a signed-in user is detected so that recently-played
- * reflects their account history rather than just the current device's cache.
- */
-export async function loadHistoryFromSupabase(): Promise<void> {
+type HistoryRow = { song_id: string; title: string; artist: string; image_url: string | null; hue: number | null; played_at: string };
+
+/** Fetch this account's history + listening time and merge with this device. */
+export async function loadHistoryFromServer(): Promise<void> {
   const user = getCurrentUser();
   if (user.isGuest) return;
 
   try {
-    const { data, error } = await supabase
-      .from('play_history')
-      .select('song_id, title, artist, image_url, hue, played_at')
-      .eq('user_id', user.id)
-      .order('played_at', { ascending: false })
-      .limit(MAX_RECENT);
+    const [{ history }, { totalSeconds }] = await Promise.all([
+      api<{ history: HistoryRow[] }>('data', { query: { action: 'history' } }),
+      api<{ totalSeconds: number }>('data', { query: { action: 'stats' } }),
+    ]);
 
-    if (error || !data) return;
-
-    const remote: RecentPlay[] = data.map((row) => ({
-      songId: row.song_id as string,
-      title: row.title as string,
-      artist: row.artist as string,
-      imageUrl: (row.image_url as string | null) ?? undefined,
-      hue: (row.hue as number) ?? 200,
-      playedAt: new Date(row.played_at as string).getTime(),
+    const remote: RecentPlay[] = history.map((row) => ({
+      songId: row.song_id,
+      title: row.title,
+      artist: row.artist,
+      imageUrl: row.image_url ?? undefined,
+      hue: row.hue ?? 200,
+      playedAt: new Date(row.played_at).getTime(),
     }));
 
-    // Merge: combine remote + local, dedupe by songId (keep most-recent timestamp),
-    // sort newest-first, cap at MAX_RECENT.
     const merged = new Map<string, RecentPlay>();
     for (const play of [...remote, ..._history]) {
       const existing = merged.get(play.songId);
-      if (!existing || play.playedAt > existing.playedAt) {
-        merged.set(play.songId, play);
-      }
+      if (!existing || play.playedAt > existing.playedAt) merged.set(play.songId, play);
     }
-
-    _history = Array.from(merged.values())
-      .sort((a, b) => b.playedAt - a.playedAt)
-      .slice(0, MAX_RECENT);
-
+    _history = Array.from(merged.values()).sort((a, b) => b.playedAt - a.playedAt).slice(0, MAX_RECENT);
     saveHistory(_history);
     notifyHistory();
+
+    if (totalSeconds > _listenSeconds) {
+      _listenSeconds = totalSeconds;
+      saveListenSeconds(_listenSeconds);
+      notifyStats();
+    } else if (_listenSeconds > totalSeconds) {
+      syncListenSeconds(_listenSeconds);
+    }
   } catch {
-    // Silent fail — local data is the source of truth
+    // Offline — local data is the source of truth
   }
 }
 
-// ─── Supabase sync (fire-and-forget) ─────────────────────────────────────────
+/** @deprecated kept for old imports */
+export const loadHistoryFromSupabase = loadHistoryFromServer;
 
-async function syncPlayToSupabase(play: RecentPlay) {
-  const user = getCurrentUser();
-  if (user.isGuest) return;
+// ─── Server sync (fire-and-forget) ───────────────────────────────────────────
 
-  try {
-    await supabase.from('play_history').insert({
-      user_id: user.id,
-      song_id: play.songId,
-      title: play.title,
-      artist: play.artist,
-      image_url: play.imageUrl ?? null,
-      hue: play.hue,
-      played_at: new Date(play.playedAt).toISOString(),
-    });
-  } catch {
-    // Supabase table may not exist yet — silent fail, local data is the source of truth
-  }
+function syncPlay(play: RecentPlay) {
+  if (getCurrentUser().isGuest) return;
+  api('data', { body: { action: 'play', play } }).catch(() => {});
 }
 
-async function syncListenSecondsToSupabase(total: number) {
-  const user = getCurrentUser();
-  if (user.isGuest) return;
-
-  try {
-    await supabase.from('listen_stats').upsert(
-      {
-        user_id: user.id,
-        total_seconds: total,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'user_id' },
-    );
-  } catch {
-    // Silent fail
-  }
+function syncListenSeconds(total: number, keepalive = false) {
+  if (getCurrentUser().isGuest) return;
+  api('data', { body: { action: 'listen', totalSeconds: Math.floor(total) }, keepalive }).catch(() => {});
 }
 
-// Debounce listen-seconds sync so we don't hammer Supabase every second
-let _syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+// Throttle listen-seconds sync: at most once a minute while playing
+let _lastListenSync = 0;
+let _unsyncedListen = false;
 function scheduleSyncListenSeconds() {
-  if (_syncDebounceTimer) clearTimeout(_syncDebounceTimer);
-  _syncDebounceTimer = setTimeout(() => {
-    syncListenSecondsToSupabase(_listenSeconds);
-  }, 10_000); // sync at most every 10 s
+  _unsyncedListen = true;
+  if (Date.now() - _lastListenSync < 60_000) return;
+  _lastListenSync = Date.now();
+  _unsyncedListen = false;
+  syncListenSeconds(_listenSeconds);
 }
 
 // ─── Public write API ─────────────────────────────────────────────────────────
@@ -215,8 +183,8 @@ export function recordPlay(song: Song) {
   saveHistory(_history);
   notifyHistory();
 
-  // Async Supabase sync — doesn't block playback
-  syncPlayToSupabase(play);
+  // Async server sync — doesn't block playback
+  syncPlay(play);
 }
 
 /**
@@ -254,6 +222,11 @@ export function flushListenSeconds() {
     saveListenSeconds(_listenSeconds);
     _unsavedSeconds = 0;
   }
+  if (_unsyncedListen) {
+    _unsyncedListen = false;
+    _lastListenSync = Date.now();
+    syncListenSeconds(_listenSeconds, true);
+  }
 }
 
 // ─── Public read API ──────────────────────────────────────────────────────────
@@ -286,11 +259,6 @@ export function useRecentlyPlayed(): RecentPlay[] {
     const fn = () => setList([...getRecentlyPlayed()]);
     _historyListeners.add(fn);
 
-    // Fetch account history from Supabase once on mount (if signed in).
-    // loadHistoryFromSupabase() notifies listeners when done, so setList fires
-    // automatically via the fn listener already registered above.
-    loadHistoryFromSupabase();
-
     return () => { _historyListeners.delete(fn); };
   }, []);
 
@@ -310,21 +278,17 @@ export function useListenStats(): ListenStats {
   return stats;
 }
 
-// ─── Auth-change re-fetch ─────────────────────────────────────────────────────
-// When the user signs in (e.g., after OAuth redirect), pull their history from
-// Supabase so the recently-played list reflects their account straight away.
-if (typeof window !== 'undefined') {
-  supabase.auth.onAuthStateChange((event) => {
-    if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
-      loadHistoryFromSupabase();
-    }
-    if (event === 'SIGNED_OUT') {
-      // Clear to local-only after sign-out
-      _history = loadHistory();
-      notifyHistory();
-    }
-  });
-}
+// ─── Sign-out: forget this account's data on the device ─────────────────────
+onAuthChange((signedIn) => {
+  if (!signedIn) {
+    _history = [];
+    _listenSeconds = 0;
+    saveHistory(_history);
+    saveListenSeconds(0);
+    notifyHistory();
+    notifyStats();
+  }
+});
 
 // ─── Cross-tab sync ───────────────────────────────────────────────────────────
 // If the user has multiple tabs open, keep history and stats in sync.

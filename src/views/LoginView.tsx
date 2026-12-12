@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, Loader2 } from 'lucide-react';
-import { signInWithGoogle, signInWithPhone, verifyOtp } from '../auth';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ChevronRight, Loader2, Mail } from 'lucide-react';
+import { signInWithGoogle, signInWithEmail, signUpWithEmail, takeAuthError } from '../auth';
 import { TermsModal, PrivacyModal } from '../components/LegalModal';
 import { VibifyLogo } from '../components/VibifyLogo';
 
-type Step = 'landing' | 'phone' | 'otp';
+type Step = 'landing' | 'signin' | 'signup';
 
 // ─── Google "G" logo ──────────────────────────────────────────────────────────
 
@@ -39,103 +39,56 @@ interface LoginViewProps {
 
 export function LoginView({ onLogin }: LoginViewProps) {
   const [step, setStep] = useState<Step>('landing');
-  const [phone, setPhone] = useState('');
-  const [otp, setOtp] = useState(['', '', '', '', '', '']);
-  const [phoneError, setPhoneError] = useState('');
-  const [otpError, setOtpError] = useState('');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
-
-  // Used to avoid state updates after unmount on Google redirect
   const unmounted = useRef(false);
 
-  // ── Google OAuth ────────────────────────────────────────────────────────────
+  useEffect(() => {
+    // Error coming back from a Google redirect (web) or the native app
+    const e = takeAuthError();
+    if (e) setError(e);
+    const id = setInterval(() => {
+      const err = takeAuthError();
+      if (err && !unmounted.current) { setError(err); setGoogleLoading(false); }
+    }, 500);
+    return () => { unmounted.current = true; clearInterval(id); };
+  }, []);
+
   const handleGoogleSignIn = async () => {
+    setError('');
+    setGoogleLoading(true);
+    const { error: err } = await signInWithGoogle();
+    if (err && !unmounted.current) { setError(err); setGoogleLoading(false); }
+    // In the app the system browser opens; re-enable the button if the user comes back without signing in
+    setTimeout(() => { if (!unmounted.current) setGoogleLoading(false); }, 8000);
+  };
+
+  const handleEmailSubmit = async () => {
+    if (loading) return;
+    setError('');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address'); return; }
+    if (password.length < 8) { setError('Password must be at least 8 characters'); return; }
     setLoading(true);
-    const { error } = await signInWithGoogle();
-    // signInWithGoogle() triggers a full-page redirect, so this line is only
-    // reached if the call itself failed before redirecting.
-    if (!unmounted.current) {
-      setLoading(false);
-      if (error) setPhoneError(error);
-    }
+    const { error: err } = step === 'signup'
+      ? await signUpWithEmail(name.trim(), email.trim(), password)
+      : await signInWithEmail(email.trim(), password);
+    if (unmounted.current) return;
+    setLoading(false);
+    if (err) setError(err);
+    else onLogin?.();
   };
 
-  // ── Phone: send OTP ─────────────────────────────────────────────────────────
-  const handleSendOtp = async () => {
-    const cleaned = phone.replace(/\s/g, '');
-    // Accept 10-digit local numbers or E.164 format (+country code)
-    if (!/^\+?[0-9]{10,15}$/.test(cleaned)) {
-      setPhoneError('Enter a valid phone number (10–15 digits, e.g. +919876543210)');
-      return;
-    }
-    // Normalise to E.164: if no leading +, assume India (+91) for 10-digit numbers
-    const e164 =
-      cleaned.startsWith('+') ? cleaned
-      : cleaned.length === 10 ? `+91${cleaned}`
-      : `+${cleaned}`;
+  const goTo = (next: Step) => { setStep(next); setError(''); };
 
-    setPhoneError('');
-    setLoading(true);
-    const { error } = await signInWithPhone(e164);
-    if (!unmounted.current) {
-      setLoading(false);
-      if (error) {
-        setPhoneError(error);
-      } else {
-        setPhone(e164); // store normalised form for verifyOtp
-        setStep('otp');
-      }
-    }
-  };
-
-  // ── OTP input helpers ───────────────────────────────────────────────────────
-  const handleOtpChange = (index: number, value: string) => {
-    if (!/^[0-9]?$/.test(value)) return;
-    const next = [...otp];
-    next[index] = value;
-    setOtp(next);
-    if (value && index < 5) {
-      document.getElementById(`otp-${index + 1}`)?.focus();
-    }
-  };
-
-  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace' && !otp[index] && index > 0) {
-      document.getElementById(`otp-${index - 1}`)?.focus();
-    }
-  };
-
-  const handleOtpPaste = (e: React.ClipboardEvent) => {
-    const digits = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (digits.length === 6) {
-      setOtp(digits.split(''));
-      e.preventDefault();
-      document.getElementById('otp-5')?.focus();
-    }
-  };
-
-  // ── OTP: verify ─────────────────────────────────────────────────────────────
-  const handleVerifyOtp = async () => {
-    const code = otp.join('');
-    if (code.length < 6) {
-      setOtpError('Enter the full 6-digit code');
-      return;
-    }
-    setOtpError('');
-    setLoading(true);
-    const { error } = await verifyOtp(phone, code);
-    if (!unmounted.current) {
-      setLoading(false);
-      if (error) {
-        setOtpError(error);
-      } else {
-        onLogin?.();
-        // onAuthStateChange in auth.ts handles the session update
-      }
-    }
-  };
+  const inputCls = `w-full rounded-xl border border-white/[0.1] bg-white/[0.05]
+    px-4 py-3 text-sm text-ink-50 placeholder-ink-500 outline-none
+    ring-brand-500/60 transition focus:ring-2`;
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
@@ -178,13 +131,13 @@ export function LoginView({ onLogin }: LoginViewProps) {
               {/* Google */}
               <button
                 onClick={handleGoogleSignIn}
-                disabled={loading}
+                disabled={googleLoading}
                 className="flex w-full items-center gap-3 rounded-2xl border border-white/[0.1]
                   bg-white/[0.05] px-4 py-3.5 text-sm font-semibold text-ink-50
                   transition hover:bg-white/[0.09] active:scale-[0.98]
                   disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {loading ? (
+                {googleLoading ? (
                   <Loader2 size={18} className="animate-spin text-ink-400" />
                 ) : (
                   <GoogleIcon />
@@ -200,24 +153,19 @@ export function LoginView({ onLogin }: LoginViewProps) {
                 <div className="h-px flex-1 bg-white/[0.07]" />
               </div>
 
-              {/* Phone — disabled until Version 2 */}
-              <div className="relative">
-                <button
-                  disabled
-                  className="flex w-full items-center gap-3 rounded-2xl border border-white/[0.06]
-                    bg-white/[0.02] px-4 py-3.5 text-sm font-semibold text-ink-500
-                    cursor-not-allowed opacity-50"
-                >
-                  <span className="text-base">📱</span>
-                  <span>Continue with phone number</span>
-                  <ChevronRight size={16} className="ml-auto text-ink-600" />
-                </button>
-                <span className="absolute -right-1 -top-2 rounded-full bg-brand-500/20 px-2 py-0.5 text-[10px] font-semibold text-brand-300 ring-1 ring-brand-500/30">
-                  Version 2
-                </span>
-              </div>
+              {/* Email */}
+              <button
+                onClick={() => goTo('signin')}
+                className="flex w-full items-center gap-3 rounded-2xl border border-white/[0.1]
+                  bg-white/[0.05] px-4 py-3.5 text-sm font-semibold text-ink-50
+                  transition hover:bg-white/[0.09] active:scale-[0.98]"
+              >
+                <Mail size={18} className="text-brand-300" />
+                <span>Continue with email</span>
+                <ChevronRight size={16} className="ml-auto text-ink-500" />
+              </button>
 
-              {phoneError && <FieldError msg={phoneError} />}
+              <FieldError msg={error} />
 
               <p className="pt-2 text-center text-[11px] leading-relaxed text-ink-500">
                 By continuing you agree to our{' '}
@@ -238,12 +186,16 @@ export function LoginView({ onLogin }: LoginViewProps) {
             </div>
           )}
 
-          {/* ── PHONE INPUT ── */}
-          {step === 'phone' && (
-            <div className="space-y-4">
+          {/* ── EMAIL SIGN IN / SIGN UP ── */}
+          {(step === 'signin' || step === 'signup') && (
+            <form
+              className="space-y-4"
+              onSubmit={(e) => { e.preventDefault(); handleEmailSubmit(); }}
+            >
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => { setStep('landing'); setPhoneError(''); }}
+                  type="button"
+                  onClick={() => goTo('landing')}
                   aria-label="Back"
                   className="grid h-8 w-8 place-items-center rounded-full bg-white/[0.06]
                     text-ink-400 transition hover:bg-white/[0.1]"
@@ -251,114 +203,60 @@ export function LoginView({ onLogin }: LoginViewProps) {
                   <ArrowLeft size={15} />
                 </button>
                 <h2 className="font-display text-lg font-semibold text-ink-50">
-                  Enter phone number
+                  {step === 'signup' ? 'Create your account' : 'Sign in with email'}
                 </h2>
+              </div>
+
+              {step === 'signup' && (
+                <div>
+                  <label htmlFor="name-input" className="mb-1.5 block text-xs font-medium text-ink-400">Name</label>
+                  <input id="name-input" type="text" autoComplete="name" placeholder="Your name"
+                    value={name} onChange={(e) => { setName(e.target.value); setError(''); }}
+                    className={inputCls} />
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="email-input" className="mb-1.5 block text-xs font-medium text-ink-400">Email</label>
+                <input id="email-input" type="email" inputMode="email" autoComplete="email" autoFocus
+                  autoCapitalize="none" placeholder="you@example.com"
+                  value={email} onChange={(e) => { setEmail(e.target.value); setError(''); }}
+                  className={inputCls} />
               </div>
 
               <div>
-                <label htmlFor="phone-input" className="mb-1.5 block text-xs font-medium text-ink-400">
-                  Phone number
-                </label>
-                <input
-                  id="phone-input"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  autoFocus
-                  placeholder="+91 98765 43210"
-                  value={phone}
-                  onChange={(e) => { setPhone(e.target.value); setPhoneError(''); }}
-                  onKeyDown={(e) => e.key === 'Enter' && handleSendOtp()}
-                  className="w-full rounded-xl border border-white/[0.1] bg-white/[0.05]
-                    px-4 py-3 text-sm text-ink-50 placeholder-ink-500 outline-none
-                    ring-brand-500/60 transition focus:ring-2"
-                />
-                <FieldError msg={phoneError} />
+                <label htmlFor="password-input" className="mb-1.5 block text-xs font-medium text-ink-400">Password</label>
+                <input id="password-input" type="password"
+                  autoComplete={step === 'signup' ? 'new-password' : 'current-password'}
+                  placeholder={step === 'signup' ? 'At least 8 characters' : 'Your password'}
+                  value={password} onChange={(e) => { setPassword(e.target.value); setError(''); }}
+                  className={inputCls} />
+                <FieldError msg={error} />
               </div>
 
               <button
-                onClick={handleSendOtp}
-                disabled={loading || !phone.trim()}
+                type="submit"
+                disabled={loading || !email.trim() || !password}
                 className="flex w-full items-center justify-center gap-2 rounded-2xl
                   bg-brand-500 px-4 py-3 text-sm font-semibold text-ink-950
                   transition hover:bg-brand-400 active:scale-[0.98]
                   disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {loading && <Loader2 size={15} className="animate-spin" />}
-                {loading ? 'Sending…' : 'Send OTP'}
+                {step === 'signup' ? (loading ? 'Creating account…' : 'Create account') : (loading ? 'Signing in…' : 'Sign in')}
               </button>
-            </div>
-          )}
 
-          {/* ── OTP VERIFY ── */}
-          {step === 'otp' && (
-            <div className="space-y-5">
-              <div className="flex items-center gap-2">
+              <p className="text-center text-xs text-ink-500">
+                {step === 'signup' ? 'Already have an account? ' : 'New to Vibify? '}
                 <button
-                  onClick={() => { setStep('phone'); setOtpError(''); setOtp(['','','','','','']); }}
-                  aria-label="Back"
-                  className="grid h-8 w-8 place-items-center rounded-full bg-white/[0.06]
-                    text-ink-400 transition hover:bg-white/[0.1]"
+                  type="button"
+                  onClick={() => goTo(step === 'signup' ? 'signin' : 'signup')}
+                  className="font-semibold text-brand-300 underline underline-offset-2 transition hover:text-brand-200"
                 >
-                  <ArrowLeft size={15} />
+                  {step === 'signup' ? 'Sign in' : 'Create an account'}
                 </button>
-                <h2 className="font-display text-lg font-semibold text-ink-50">
-                  Verify code
-                </h2>
-              </div>
-
-              <p className="text-xs text-ink-400">
-                We sent a 6-digit code to{' '}
-                <span className="font-semibold text-ink-200">{phone}</span>
               </p>
-
-              {/* OTP boxes */}
-              <div
-                className="flex justify-between gap-2"
-                onPaste={handleOtpPaste}
-              >
-                {otp.map((digit, i) => (
-                  <input
-                    key={i}
-                    id={`otp-${i}`}
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={1}
-                    value={digit}
-                    autoFocus={i === 0}
-                    autoComplete={i === 0 ? 'one-time-code' : 'off'}
-                    onChange={(e) => handleOtpChange(i, e.target.value)}
-                    onKeyDown={(e) => handleOtpKeyDown(i, e)}
-                    className="h-12 w-12 rounded-xl border border-white/[0.1] bg-white/[0.05]
-                      text-center text-xl font-bold text-ink-50 outline-none
-                      ring-brand-500/60 transition focus:ring-2
-                      caret-transparent"
-                  />
-                ))}
-              </div>
-
-              <FieldError msg={otpError} />
-
-              <button
-                onClick={handleVerifyOtp}
-                disabled={loading || otp.join('').length < 6}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl
-                  bg-brand-500 px-4 py-3 text-sm font-semibold text-ink-950
-                  transition hover:bg-brand-400 active:scale-[0.98]
-                  disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {loading && <Loader2 size={15} className="animate-spin" />}
-                {loading ? 'Verifying…' : 'Verify & continue'}
-              </button>
-
-              <button
-                onClick={() => { setOtp(['','','','','','']); setOtpError(''); handleSendOtp(); }}
-                className="w-full text-center text-xs text-ink-500 underline underline-offset-2
-                  transition hover:text-ink-300"
-              >
-                Resend code
-              </button>
-            </div>
+            </form>
           )}
 
         </div>

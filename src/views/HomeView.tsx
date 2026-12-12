@@ -6,7 +6,10 @@ import { usePlayer } from '../player';
 import type { Song } from '../types';
 import { Artwork } from '../components/Artwork';
 import { SongRowCard } from '../components/Cards';
-import { getTrendingSongs, getNewReleases, getArtistSongs, searchSongs, getSongDetails } from '../saavn';
+import { getTrendingSongs, getNewReleases, getArtistSongs, searchSongs, getSongDetails, getHomeFeed, type Collection } from '../saavn';
+import { CollectionShelf } from '../components/CollectionCard';
+
+const YEAR = new Date().getFullYear();
 import { getRecommendations } from '../recommendations';
 
 function greeting(): string {
@@ -79,6 +82,14 @@ export const HomeView = memo(function HomeView() {
   const [spotlight, setSpotlight]     = useState<Song | null>(_homeCache?.spotlight ?? null);
   const [forYou, setForYou]           = useState<Song[]>(_homeCache?.forYou ?? []);
   const [loading, setLoading]         = useState(_homeCache === null);
+  const [feed, setFeed] = useState<{ charts: Collection[]; newAlbums: Collection[]; playlists: Collection[] } | null>(null);
+
+  // Live editorial shelves from JioSaavn (charts, new albums, playlists)
+  useEffect(() => {
+    let alive = true;
+    getHomeFeed().then(f => { if (alive) setFeed(f); });
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     // If we already have cached results, skip the network round-trip entirely
@@ -88,22 +99,22 @@ export const HomeView = memo(function HomeView() {
     Promise.all([
       // Quick picks — Hindi + English + global mix
       Promise.all([
-        searchSongs('new hindi songs 2025', 4),
-        searchSongs('latest english pop hits 2025', 4),
+        searchSongs(`new hindi songs ${YEAR}`, 4),
+        searchSongs(`latest english pop hits ${YEAR}`, 4),
         searchSongs('trending punjabi songs', 4),
       ]).then(results => dedupe(results.flat())),
 
       // Trending now — Hindi + English + K-Pop
       Promise.all([
         getTrendingSongs(8),
-        searchSongs('trending english songs 2025', 8),
-        searchSongs('kpop bts blackpink 2025', 6),
+        searchSongs(`trending english songs ${YEAR}`, 8),
+        searchSongs(`kpop bts blackpink ${YEAR}`, 6),
         searchSongs('viral bollywood songs', 6),
       ]).then(results => dedupe(results.flat())),
 
       delay(250).then(() => Promise.all([
         getNewReleases(10),
-        searchSongs('new english songs 2025', 10),
+        searchSongs(`new english songs ${YEAR}`, 10),
       ]).then(results => dedupe(results.flat()))),
 
       delay(500).then(() => getArtistSongs('arijit singh', 8)),
@@ -396,6 +407,15 @@ export const HomeView = memo(function HomeView() {
               ))}
         </div>
       </section>
+
+      {/* ── Charts / new albums / playlists (open full A–Z collections) ── */}
+      {feed && (
+        <>
+          <CollectionShelf title="Top charts" items={feed.charts} />
+          <CollectionShelf title="New albums" items={feed.newAlbums} />
+          <CollectionShelf title="Popular playlists" items={feed.playlists} />
+        </>
+      )}
 
       {/* ── New releases — each card shows that song's own image ── */}
       <section>

@@ -8,7 +8,7 @@
  *  - On activate: wipe all old caches so stale assets never linger
  */
 
-const CACHE_VERSION = 'vibify-v5';
+const CACHE_VERSION = 'vibify-v6';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -43,7 +43,6 @@ function isApiCall(request) {
   const url = new URL(request.url);
   return (
     url.pathname.startsWith('/api/') ||
-    url.hostname.includes('supabase') ||
     url.hostname.includes('saavn') ||
     url.hostname.includes('jiosaavn')
   );
@@ -170,8 +169,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // API calls — always network, never cache
+  // API calls — always network, never cache.
+  // Navigations to /api (Google sign-in redirects) are left to the browser.
   if (isApiCall(request)) {
+    if (request.mode === 'navigate') return;
     event.respondWith(fetch(request));
     return;
   }

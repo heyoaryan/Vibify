@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { supabase } from './supabase';
+import { api, ApiError } from './api';
 import { usePlayer } from './player';
 import { usePlayback } from './player';
 import { useCurrentUser } from './auth';
 import type { Song } from './types';
-import type { UserProfile } from './auth';
-import { ALL_SONGS } from './data';
+import { getTrendingSongs } from './saavn';
 
 export type RoomStatus = 'waiting' | 'playing';
 
@@ -36,23 +35,7 @@ export const AUTO_START_DELAY = 5000;
 export const POSITION_SYNC_INTERVAL = 2000;
 export const POSITION_DRIFT_THRESHOLD = 2;
 
-function generateCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return code;
-}
-
-function userToRoomUser(user: UserProfile): RoomUser {
-  return {
-    id: user.id,
-    name: user.name,
-    avatar: user.avatar,
-  };
-}
-
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function jsonToSong(json: any): Song {
   return {
     id: json.id,
@@ -86,14 +69,53 @@ function songToJson(song: Song | null) {
   };
 }
 
+// ─── Backend calls (/api/rooms on Neon) ──────────────────────────────────────
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type RoomRow = any;
+
+const roomApi = {
+  create: (maxMembers: number, queue: unknown[]) =>
+    api<{ room: RoomRow }>('rooms', { body: { action: 'create', maxMembers, queue } }).then(r => r.room),
+  join: (code: string) =>
+    api<{ room: RoomRow }>('rooms', { body: { action: 'join', code } }).then(r => r.room),
+  get: (id: string, since: number) =>
+    api<{ room?: RoomRow; unchanged?: boolean }>('rooms', { query: { action: 'get', id, since } }),
+  update: (id: string, patch: Record<string, unknown>) =>
+    api<{ room: RoomRow }>('rooms', { body: { action: 'update', id, patch } }).then(r => r.room),
+  leave: (id: string) =>
+    api('rooms', { body: { action: 'leave', id } }),
+};
+
+function rowToState(row: RoomRow, fallbackQueue: Song[] = []): RoomState {
+  return {
+    id: row.id,
+    code: row.code,
+    hostId: row.host_id,
+    members: row.members ?? [],
+    currentSong: row.current_song ? jsonToSong(row.current_song) : null,
+    isPlaying: !!row.is_playing,
+    status: row.status,
+    position: row.position || 0,
+    maxMembers: row.max_members || MAX_MEMBERS,
+    queue: row.queue ? row.queue.map((s: any) => jsonToSong(s)) : fallbackQueue,
+    currentIndex: row.current_index || 0,
+    lastChangedBy: row.last_changed_by || null,
+  };
+}
+
+/** Poll faster while the app is visible, slower in the background */
+const POLL_VISIBLE_MS = 1000;
+const POLL_HIDDEN_MS = 3000;
+
 export function useRoom() {
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const positionSyncRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isHostRef = useRef(false);
+  const versionRef = useRef(-1);
   const { togglePlay, seek, playSongs, current, isPlaying: localIsPlaying, clearPlayer } = usePlayer();
   const { position } = usePlayback();
   const user = useCurrentUser();
@@ -102,19 +124,74 @@ export function useRoom() {
   const isPlayingRef = useRef(false);
   const currentRef = useRef(current);
   const userIdRef = useRef(user.id);
+  const roomRef = useRef<RoomState | null>(null);
 
   useEffect(() => { positionRef.current = position; }, [position]);
   useEffect(() => { currentRef.current = current; }, [current]);
   useEffect(() => { userIdRef.current = user.id; }, [user.id]);
   useEffect(() => { isPlayingRef.current = localIsPlaying; }, [localIsPlaying]);
+  useEffect(() => { roomRef.current = roomState; }, [roomState]);
 
   useEffect(() => {
-    if (roomState) {
-      isHostRef.current = roomState.hostId === user.id;
-    } else {
-      isHostRef.current = false;
-    }
+    isHostRef.current = !!roomState && roomState.hostId === user.id;
   }, [roomState?.hostId, user.id]);
+
+  // Latest player controls, readable from async callbacks without re-subscribing
+  const playerRef = useRef({ togglePlay, seek, playSongs });
+  useEffect(() => { playerRef.current = { togglePlay, seek, playSongs }; }, [togglePlay, seek, playSongs]);
+
+  /**
+   * Apply a room row from the server (poll result or the response to our own
+   * write). Mirrors the old realtime handler: followers follow the room,
+   * the host only reacts when someone else changed the song.
+   */
+  const applyRemote = useCallback((row: RoomRow) => {
+    if (!row || typeof row.version !== 'number') return;
+    if (row.version <= versionRef.current) return; // stale / out of order
+    versionRef.current = row.version;
+
+    setRoomState(prev => {
+      if (!prev || prev.id !== row.id) return prev;
+      const updated = rowToState(row, prev.queue);
+      const isHost = updated.hostId === userIdRef.current;
+      isHostRef.current = isHost;
+      const { playSongs: play, seek: seekTo, togglePlay: toggle } = playerRef.current;
+
+      const songChanged = updated.currentSong?.id !== prev.currentSong?.id;
+      const statusStarted = updated.status === 'playing' && prev.status === 'waiting';
+
+      if (!isHost) {
+        if ((statusStarted || songChanged) && updated.currentSong) {
+          play(updated.queue.length > 0 ? updated.queue : [updated.currentSong], updated.currentSong.id);
+          setTimeout(() => seekTo(updated.position), 150);
+        } else if (!songChanged) {
+          if (updated.isPlaying !== prev.isPlaying) {
+            if (updated.isPlaying !== isPlayingRef.current) toggle();
+          } else if (updated.status === 'playing' && Math.abs(updated.position - positionRef.current) > POSITION_DRIFT_THRESHOLD) {
+            seekTo(updated.position);
+          }
+        }
+      } else if (songChanged && updated.currentSong && updated.lastChangedBy !== userIdRef.current) {
+        play(updated.queue, updated.currentSong.id);
+        setTimeout(() => seekTo(updated.position), 150);
+      } else if (!songChanged && updated.isPlaying !== prev.isPlaying && updated.lastChangedBy !== userIdRef.current) {
+        // A member toggled play/pause for everyone
+        if (updated.isPlaying !== isPlayingRef.current) toggle();
+      }
+      return updated;
+    });
+  }, []);
+
+  /** Send a change to the room and apply the result right away. */
+  const pushUpdate = useCallback(async (patch: Record<string, unknown>) => {
+    const room = roomRef.current;
+    if (!room) return;
+    try {
+      applyRemote(await roomApi.update(room.id, patch));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) setError('Room closed');
+    }
+  }, [applyRemote]);
 
   const clearTimers = useCallback(() => {
     if (positionSyncRef.current) clearInterval(positionSyncRef.current);
@@ -130,490 +207,249 @@ export function useRoom() {
     }
   }, []);
 
-  const startPositionSync = useCallback(() => {
+  // ── Host: broadcast playback position ──────────────────────────────────────
+  useEffect(() => {
     stopPositionSync();
-    if (!isHostRef.current || !roomState || roomState.status !== 'playing') return;
-
-    positionSyncRef.current = setInterval(async () => {
-      if (!roomState) return;
-      const currentPos = positionRef.current;
-      const currentlyPlaying = isPlayingRef.current;
-
-      setRoomState(prev => {
-        if (!prev) return prev;
-        const posDiff = Math.abs(prev.position - currentPos);
-        const playDiff = prev.isPlaying !== currentlyPlaying;
-        if (posDiff < 0.5 && !playDiff) return prev;
-
-        supabase
-          .from('rooms')
-          .update({
-            position: currentPos,
-            is_playing: currentlyPlaying,
-          })
-          .eq('id', prev.id)
-          .then(() => {});
-
-        return {
-          ...prev,
-          position: currentPos,
-          isPlaying: currentlyPlaying,
-        };
-      });
+    if (!roomState || roomState.status !== 'playing' || roomState.hostId !== user.id) return;
+    let lastSent = { pos: -10, playing: !isPlayingRef.current };
+    positionSyncRef.current = setInterval(() => {
+      const pos = positionRef.current;
+      const playing = isPlayingRef.current;
+      // While paused, only send when something actually changed
+      if (!playing && !lastSent.playing && Math.abs(pos - lastSent.pos) < 0.5) return;
+      lastSent = { pos, playing };
+      pushUpdate({ position: pos, is_playing: playing });
     }, POSITION_SYNC_INTERVAL);
-  }, [roomState, stopPositionSync]);
+    return stopPositionSync;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomState?.status, roomState?.id, roomState?.hostId, user.id, pushUpdate, stopPositionSync]);
 
+  // ── Auto-start once enough people joined ───────────────────────────────────
   useEffect(() => {
     if (!roomState || roomState.status !== 'waiting') return;
     if (roomState.members.length < MIN_MEMBERS) return;
+    if (roomState.hostId !== user.id) return; // only the host starts the room
 
-    clearTimers();
+    if (autoStartTimerRef.current) clearTimeout(autoStartTimerRef.current);
     autoStartTimerRef.current = setTimeout(async () => {
-      if (!roomState || roomState.status !== 'waiting') return;
-      if (roomState.members.length < MIN_MEMBERS) return;
-
-      const song = roomState.queue.length > 0 
-        ? roomState.queue[0] 
-        : (currentRef.current || ALL_SONGS[0] || null);
-
-      await supabase
-        .from('rooms')
-        .update({
-          status: 'playing',
-          current_song_id: song?.id || null,
-          current_song: songToJson(song),
-          is_playing: true,
-          position: 0,
-          current_index: 0,
-          last_changed_by: user.id,
-        })
-        .eq('id', roomState.id);
+      const room = roomRef.current;
+      if (!room || room.status !== 'waiting' || room.members.length < MIN_MEMBERS) return;
+      let song = room.queue.length > 0 ? room.queue[0] : currentRef.current;
+      let queuePatch: Record<string, unknown> = {};
+      if (!song) {
+        // Empty room → start with what's trending right now
+        const trending = await getTrendingSongs(10).catch(() => [] as Song[]);
+        song = trending[0] ?? null;
+        if (trending.length) queuePatch = { queue: trending.map(s => songToJson(s)) };
+      }
+      if (!song) return;
+      pushUpdate({
+        ...queuePatch,
+        status: 'playing',
+        current_song: songToJson(song),
+        is_playing: true,
+        position: 0,
+        current_index: 0,
+        last_changed_by: true,
+      });
     }, AUTO_START_DELAY);
 
-    return clearTimers;
-  }, [roomState?.status, roomState?.members.length, roomState?.id, roomState?.queue, clearTimers, user.id]);
+    return () => {
+      if (autoStartTimerRef.current) clearTimeout(autoStartTimerRef.current);
+      autoStartTimerRef.current = null;
+    };
+  }, [roomState?.status, roomState?.members.length, roomState?.id, roomState?.hostId, user.id, pushUpdate]);
 
+  // ── Follow the room: poll for changes (replaces Supabase Realtime) ─────────
   useEffect(() => {
-    if (!roomState || roomState.status !== 'playing') {
-      stopPositionSync();
-      return;
-    }
-    if (!isHostRef.current) return;
+    if (!roomState?.id) return;
+    const id = roomState.id;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let failures = 0;
 
-    startPositionSync();
-    return stopPositionSync;
-  }, [roomState?.status, roomState?.id, isHostRef.current, startPositionSync, stopPositionSync]);
-
-  useEffect(() => {
-    if (!roomState) return;
-
-    const channel = supabase
-      .channel(`room:${roomState.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'rooms',
-          filter: `id=eq.${roomState.id}`,
-        },
-        (payload) => {
-          const newRoom = payload.new as any;
-          setRoomState(prev => {
-            if (!prev) return prev;
-
-            const updated: RoomState = {
-              ...prev,
-              members: newRoom.members || prev.members,
-              currentSong: newRoom.current_song ? jsonToSong(newRoom.current_song) : prev.currentSong,
-              isPlaying: newRoom.is_playing ?? prev.isPlaying,
-              status: newRoom.status || prev.status,
-              position: newRoom.position ?? prev.position,
-              maxMembers: newRoom.max_members || prev.maxMembers,
-              queue: newRoom.queue ? newRoom.queue.map((s: any) => jsonToSong(s)) : prev.queue,
-              currentIndex: newRoom.current_index ?? prev.currentIndex,
-              lastChangedBy: newRoom.last_changed_by || prev.lastChangedBy,
-            };
-
-            const songChanged = updated.currentSong?.id !== prev.currentSong?.id;
-            const statusStarted = updated.status === 'playing' && prev.status === 'waiting';
-
-            if (!isHostRef.current) {
-              // Non-host: only call playSongs when the song ID actually changes
-              // or when the room first goes from waiting → playing.
-              // Every other update (queue reorder, member join, position tick)
-              // must NOT restart the audio — that was causing the like-button stutter.
-              if ((statusStarted || songChanged) && updated.currentSong) {
-                playSongs(
-                  updated.queue.length > 0 ? updated.queue : [updated.currentSong],
-                  updated.currentSong.id,
-                );
-                setTimeout(() => seek(updated.position), 150);
-              } else if (!songChanged) {
-                // Same song — only sync play/pause and correct position drift
-                if (updated.isPlaying !== prev.isPlaying) {
-                  if (updated.isPlaying && !isPlayingRef.current) {
-                    togglePlay();
-                  } else if (!updated.isPlaying && isPlayingRef.current) {
-                    togglePlay();
-                  }
-                } else if (Math.abs(updated.position - positionRef.current) > POSITION_DRIFT_THRESHOLD) {
-                  seek(updated.position);
-                }
-              }
-            } else {
-              // Host: only react when another member explicitly changed the song
-              if (songChanged && updated.currentSong && updated.lastChangedBy !== userIdRef.current) {
-                playSongs(updated.queue, updated.currentSong.id);
-                setTimeout(() => seek(updated.position), 150);
-              }
-            }
-
-            return updated;
-          });
+    const tick = async () => {
+      if (stopped) return;
+      try {
+        const r = await roomApi.get(id, versionRef.current);
+        failures = 0;
+        if (r.room) applyRemote(r.room);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          // Room deleted or we were removed
+          setError('Room closed');
+          setRoomState(null);
+          sessionStorage.removeItem('vibify-room-id');
+          return;
         }
-      )
-      .subscribe();
-
-    channelRef.current = channel;
-
-    return () => {
-      supabase.removeChannel(channel);
-      channelRef.current = null;
-    };
-  }, [roomState?.id, isHostRef.current, togglePlay, seek, playSongs]);
-
-  useEffect(() => {
-    return () => {
-      clearTimers();
-      if (channelRef.current) {
-        supabase.removeChannel(channelRef.current);
+        failures++;
       }
+      if (stopped) return;
+      const base = document.visibilityState === 'visible' ? POLL_VISIBLE_MS : POLL_HIDDEN_MS;
+      timer = setTimeout(tick, Math.min(15000, base * (1 + failures)));
     };
-  }, [clearTimers]);
+    timer = setTimeout(tick, POLL_VISIBLE_MS);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && timer) { clearTimeout(timer); tick(); }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [roomState?.id, applyRemote]);
+
+  useEffect(() => clearTimers, [clearTimers]);
+
+  const enterRoom = useCallback((row: RoomRow, fallbackQueue: Song[] = []) => {
+    versionRef.current = row.version ?? -1;
+    isHostRef.current = row.host_id === userIdRef.current;
+    setRoomState(rowToState(row, fallbackQueue));
+  }, []);
 
   const createRoom = useCallback(async (maxMembers: number = MAX_MEMBERS): Promise<boolean> => {
-    if (!user) return false;
+    if (user.isGuest) return false;
     setIsLoading(true);
     setError(null);
-
-    const code = generateCode();
-    const roomUser = userToRoomUser(user);
     const initialQueue = currentRef.current ? [songToJson(currentRef.current)] : [];
-
-    const { data, error: insertError } = await supabase
-      .from('rooms')
-      .insert({
-        code,
-        host_id: user.id,
-        members: [roomUser],
-        status: 'waiting',
-        is_playing: false,
-        position: 0,
-        max_members: maxMembers,
-        queue: initialQueue,
-        current_index: 0,
-        last_changed_by: user.id,
-      })
-      .select()
-      .single();
-
-    if (insertError || !data) {
-      setError(insertError?.message || 'Failed to create room');
-      setIsLoading(false);
+    try {
+      const row = await roomApi.create(maxMembers, initialQueue);
+      enterRoom(row, currentRef.current ? [currentRef.current] : []);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create room');
       return false;
+    } finally {
+      setIsLoading(false);
     }
-
-    isHostRef.current = true;
-    const fallbackQueue = currentRef.current ? [currentRef.current] : [];
-    setRoomState({
-      id: data.id,
-      code: data.code,
-      hostId: data.host_id,
-      members: data.members,
-      currentSong: data.current_song ? jsonToSong(data.current_song) : null,
-      isPlaying: data.is_playing,
-      status: data.status,
-      position: data.position || 0,
-      maxMembers: data.max_members || maxMembers,
-      queue: data.queue ? data.queue.map((s: any) => jsonToSong(s)) : fallbackQueue,
-      currentIndex: data.current_index || 0,
-      lastChangedBy: data.last_changed_by || null,
-    });
-    setIsLoading(false);
-    return true;
-  }, [user]);
+  }, [user.isGuest, enterRoom]);
 
   const joinRoom = useCallback(async (code: string): Promise<boolean> => {
-    if (!user) return false;
+    if (user.isGuest) return false;
     setIsLoading(true);
     setError(null);
-
-    const { data: room, error: findError } = await supabase
-      .from('rooms')
-      .select('*')
-      .eq('code', code.toUpperCase())
-      .single();
-
-    if (findError || !room) {
-      setError('Room not found');
-      setIsLoading(false);
+    try {
+      const row = await roomApi.join(code);
+      enterRoom(row);
+      const state = rowToState(row);
+      // Joining a room that is already playing → start in sync right away
+      if (state.status === 'playing' && state.currentSong && row.host_id !== user.id) {
+        playSongs(state.queue.length ? state.queue : [state.currentSong], state.currentSong.id);
+        setTimeout(() => seek(state.position), 300);
+        if (!state.isPlaying) setTimeout(() => { if (isPlayingRef.current) togglePlay(); }, 600);
+      }
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to join room');
       return false;
-    }
-
-    const roomMaxMembers = room.max_members || MAX_MEMBERS;
-    if (room.members.length >= roomMaxMembers) {
-      setError('Room is full');
+    } finally {
       setIsLoading(false);
-      return false;
     }
-
-    if (room.members.some((m: any) => m.id === user.id)) {
-      setError('You are already in this room');
-      setIsLoading(false);
-      return false;
-    }
-
-    const roomUser = userToRoomUser(user);
-    const updatedMembers = [...room.members, roomUser];
-
-    const { data: updated, error: updateError } = await supabase
-      .from('rooms')
-      .update({ members: updatedMembers })
-      .eq('id', room.id)
-      .select()
-      .single();
-
-    if (updateError || !updated) {
-      setError(updateError?.message || 'Failed to join room');
-      setIsLoading(false);
-      return false;
-    }
-
-    isHostRef.current = updated.host_id === user.id;
-    setRoomState({
-      id: updated.id,
-      code: updated.code,
-      hostId: updated.host_id,
-      members: updated.members,
-      currentSong: updated.current_song ? jsonToSong(updated.current_song) : null,
-      isPlaying: updated.is_playing,
-      status: updated.status,
-      position: updated.position || 0,
-      maxMembers: updated.max_members || MAX_MEMBERS,
-      queue: updated.queue ? updated.queue.map((s: any) => jsonToSong(s)) : [],
-      currentIndex: updated.current_index || 0,
-      lastChangedBy: updated.last_changed_by || null,
-    });
-    setIsLoading(false);
-    return true;
-  }, [user]);
+  }, [user.isGuest, user.id, enterRoom, playSongs, seek, togglePlay]);
 
   const leaveRoom = useCallback(async (): Promise<void> => {
-    if (!roomState || !user) return;
-
+    if (!roomState) return;
     clearTimers();
     stopPositionSync();
-
-    const updatedMembers = roomState.members.filter(m => m.id !== user.id);
-
-    if (updatedMembers.length === 0) {
-      await supabase.from('rooms').delete().eq('id', roomState.id);
-    } else if (roomState.hostId === user.id) {
-      const newHost = updatedMembers[0];
-      await supabase
-        .from('rooms')
-        .update({
-          members: updatedMembers,
-          host_id: newHost.id,
-        })
-        .eq('id', roomState.id);
-    } else {
-      await supabase
-        .from('rooms')
-        .update({ members: updatedMembers })
-        .eq('id', roomState.id);
-    }
-
-    if (channelRef.current) {
-      supabase.removeChannel(channelRef.current);
-      channelRef.current = null;
-    }
+    roomApi.leave(roomState.id).catch(() => {});
 
     // Stop audio and clear the player so the room's song doesn't keep
     // playing in the main PlayerBar after leaving.
     clearPlayer();
-
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem('vibify-room-id');
-    }
+    sessionStorage.removeItem('vibify-room-id');
+    versionRef.current = -1;
     setRoomState(null);
     isHostRef.current = false;
-  }, [roomState, user, clearTimers, stopPositionSync, clearPlayer]);
+  }, [roomState, clearTimers, stopPositionSync, clearPlayer]);
 
   const restoreRoom = useCallback(async (roomId: string): Promise<boolean> => {
-    if (!user || roomState) return false;
+    if (user.isGuest || roomState) return false;
     setIsLoading(true);
     setError(null);
-
-    const { data: room, error: findError } = await supabase
-      .from('rooms')
-      .select('*')
-      .eq('id', roomId)
-      .single();
-
-    if (findError || !room) {
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.removeItem('vibify-room-id');
-      }
-      setIsLoading(false);
+    try {
+      const r = await roomApi.get(roomId, -1);
+      if (!r.room) throw new Error('missing');
+      enterRoom(r.room);
+      return true;
+    } catch {
+      sessionStorage.removeItem('vibify-room-id');
       return false;
-    }
-
-    if (!room.members.some((m: any) => m.id === user.id)) {
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.removeItem('vibify-room-id');
-      }
+    } finally {
       setIsLoading(false);
-      return false;
     }
-
-    isHostRef.current = room.host_id === user.id;
-    setRoomState({
-      id: room.id,
-      code: room.code,
-      hostId: room.host_id,
-      members: room.members,
-      currentSong: room.current_song ? jsonToSong(room.current_song) : null,
-      isPlaying: room.is_playing,
-      status: room.status,
-      position: room.position || 0,
-      maxMembers: room.max_members || MAX_MEMBERS,
-      queue: room.queue ? room.queue.map((s: any) => jsonToSong(s)) : [],
-      currentIndex: room.current_index || 0,
-      lastChangedBy: room.last_changed_by || null,
-    });
-    setIsLoading(false);
-    return true;
-  }, [user, roomState]);
+  }, [user.isGuest, roomState, enterRoom]);
 
   useEffect(() => {
-    if (roomState?.id) {
-      if (typeof sessionStorage !== 'undefined') {
-        sessionStorage.setItem('vibify-room-id', roomState.id);
-      }
-    }
+    if (roomState?.id) sessionStorage.setItem('vibify-room-id', roomState.id);
   }, [roomState?.id]);
 
   const playRoom = useCallback(async (): Promise<void> => {
     if (!roomState || !isHostRef.current) return;
-    await supabase
-      .from('rooms')
-      .update({ is_playing: true })
-      .eq('id', roomState.id);
-  }, [roomState]);
+    await pushUpdate({ is_playing: true });
+  }, [roomState, pushUpdate]);
 
   const pauseRoom = useCallback(async (): Promise<void> => {
     if (!roomState || !isHostRef.current) return;
-    await supabase
-      .from('rooms')
-      .update({ is_playing: false })
-      .eq('id', roomState.id);
-  }, [roomState]);
+    await pushUpdate({ is_playing: false });
+  }, [roomState, pushUpdate]);
 
   const setRoomSong = useCallback(async (song: Song): Promise<void> => {
     if (!roomState) return;
-    await supabase
-      .from('rooms')
-      .update({
-        current_song_id: song.id,
-        current_song: songToJson(song),
-        position: 0,
-        last_changed_by: user.id,
-      })
-      .eq('id', roomState.id);
-  }, [roomState, user.id]);
+    await pushUpdate({ current_song: songToJson(song), position: 0, last_changed_by: true });
+  }, [roomState, pushUpdate]);
 
   // Add song to queue - any member can do this
   const addToQueue = useCallback(async (song: Song): Promise<void> => {
     if (!roomState) return;
-    
     const updatedQueue = [...roomState.queue, song];
-    await supabase
-      .from('rooms')
-      .update({
-        queue: updatedQueue.map(s => songToJson(s)),
-        last_changed_by: user.id,
-      })
-      .eq('id', roomState.id);
-  }, [roomState, user.id]);
+    await pushUpdate({ queue: updatedQueue.map(s => songToJson(s)), last_changed_by: true });
+  }, [roomState, pushUpdate]);
 
   // Play specific song from queue - any member can do this
   const playFromQueue = useCallback(async (index: number): Promise<void> => {
     if (!roomState || index < 0 || index >= roomState.queue.length) return;
-    
     const song = roomState.queue[index];
-    await supabase
-      .from('rooms')
-      .update({
-        current_song_id: song.id,
-        current_song: songToJson(song),
-        current_index: index,
-        position: 0,
-        is_playing: true,
-        last_changed_by: user.id,
-      })
-      .eq('id', roomState.id);
-  }, [roomState, user.id]);
+    await pushUpdate({
+      current_song: songToJson(song),
+      current_index: index,
+      position: 0,
+      is_playing: true,
+      last_changed_by: true,
+    });
+  }, [roomState, pushUpdate]);
 
   // Play next song in queue - any member can do this
   const playNext = useCallback(async (): Promise<void> => {
     if (!roomState || roomState.queue.length === 0) return;
-    
-    const nextIndex = (roomState.currentIndex + 1) % roomState.queue.length;
-    await playFromQueue(nextIndex);
+    await playFromQueue((roomState.currentIndex + 1) % roomState.queue.length);
   }, [roomState, playFromQueue]);
 
   // Play previous song in queue - any member can do this
   const playPrevious = useCallback(async (): Promise<void> => {
     if (!roomState || roomState.queue.length === 0) return;
-    
-    const prevIndex = roomState.currentIndex === 0 
-      ? roomState.queue.length - 1 
-      : roomState.currentIndex - 1;
+    const prevIndex = roomState.currentIndex === 0 ? roomState.queue.length - 1 : roomState.currentIndex - 1;
     await playFromQueue(prevIndex);
   }, [roomState, playFromQueue]);
 
   // Remove song from queue - any member can do this
   const removeFromQueue = useCallback(async (index: number): Promise<void> => {
     if (!roomState || index < 0 || index >= roomState.queue.length) return;
-    
     const updatedQueue = roomState.queue.filter((_, i) => i !== index);
-    const newIndex = roomState.currentIndex > index 
-      ? roomState.currentIndex - 1 
-      : roomState.currentIndex;
-    
-    await supabase
-      .from('rooms')
-      .update({
-        queue: updatedQueue.map(s => songToJson(s)),
-        current_index: Math.max(0, newIndex),
-        last_changed_by: user.id,
-      })
-      .eq('id', roomState.id);
-  }, [roomState, user.id]);
+    const newIndex = roomState.currentIndex > index ? roomState.currentIndex - 1 : roomState.currentIndex;
+    await pushUpdate({
+      queue: updatedQueue.map(s => songToJson(s)),
+      current_index: Math.max(0, newIndex),
+      last_changed_by: true,
+    });
+  }, [roomState, pushUpdate]);
 
   // Toggle play/pause - any member can do this
   const togglePlayPause = useCallback(async (): Promise<void> => {
     if (!roomState) return;
-    await supabase
-      .from('rooms')
-      .update({ 
-        is_playing: !roomState.isPlaying,
-        last_changed_by: user.id,
-      })
-      .eq('id', roomState.id);
-  }, [roomState, user.id]);
+    await pushUpdate({ is_playing: !roomState.isPlaying, last_changed_by: true });
+  }, [roomState, pushUpdate]);
 
   return {
     roomState,

@@ -41,6 +41,7 @@ export type View =
   | { name: 'search' }
   | { name: 'library' }
   | { name: 'playlist'; id: string }
+  | { name: 'collection'; kind: 'album' | 'playlist' | 'artist'; id: string; title?: string }
   | { name: 'room' }
   | { name: 'nowplaying' }
   | { name: 'account' }

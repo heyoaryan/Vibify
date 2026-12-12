@@ -22,6 +22,7 @@ import {
   type ReactNode,
 } from 'react';
 import { InstalledToast } from './components/InstalledToast';
+import { isNativeApp } from './native';
 
 export type InstallState =
   | 'checking'        // detection running — show button but state not yet known
@@ -37,6 +38,7 @@ export type InstallState =
 
 function isAlreadyInstalled(): boolean {
   return (
+    isNativeApp() ||
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: window-controls-overlay)').matches ||
     (window.navigator as { standalone?: boolean }).standalone === true

@@ -1,8 +1,9 @@
 /**
- * JioSaavn API client — uses jiosavan-api2.vercel.app (public wrapper)
+ * JioSaavn client — full A–Z catalog.
  *
- * This wrapper returns direct downloadUrl[] per song — no DES decryption,
- * no geo-restriction issues, works identically in dev and production.
+ * Primary source: Vibify's own /api/saavn (talks to JioSaavn directly,
+ * CDN-cached). Fallback: public wrapper jiosavan-api2.vercel.app, so search
+ * keeps working even if our function is unreachable.
  *
  * Perf additions:
  * - In-flight deduplication: identical concurrent calls share one Promise.
@@ -15,7 +16,9 @@ import type { Song } from './types';
 import { getSettings } from './settings';
 import { searchJamendo, getTrendingJamendo, getJamendoTrackUrl, isJamendoId } from './jamendo';
 
-const API_BASE = 'https://jiosavan-api2.vercel.app/api';
+const OWN_API = '/api/saavn';
+const YEAR = new Date().getFullYear();
+const FALLBACK_API = 'https://jiosavan-api2.vercel.app/api';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -153,35 +156,58 @@ function dedupSongs(songs: Song[]): Song[] {
 
 // ─── Core fetch functions ────────────────────────────────────────────────────
 
-/**
- * Search songs from JioSaavn via the public API wrapper.
- * Supports an optional AbortSignal so callers can cancel stale requests.
- */
-async function searchSaavnSongs(query: string, limit = 20, signal?: AbortSignal): Promise<Song[]> {
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
+  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal });
+  if (!res.ok) return null;
+  return (await res.json()) as T;
+}
+
+/** Try our own API first, then the public wrapper. */
+async function withFallback<T>(own: string, fallback: string | null, signal?: AbortSignal): Promise<T | null> {
   try {
-    const url = `${API_BASE}/search/songs?query=${encodeURIComponent(query)}&page=1&limit=${limit}`;
-    const res = await fetch(url, { headers: { Accept: 'application/json' }, signal });
-    if (!res.ok) return [];
-    const json: SearchResponse = await res.json();
-    if (!json.success) return [];
-    return json.data.results
-      .map(s => mapSong(s))
-      .filter((s): s is Song => s !== null && !!s.src);
+    const r = await getJson<T & { success?: boolean }>(`${OWN_API}${own}`, signal);
+    if (r && r.success !== false) return r;
   } catch (err) {
-    // Swallow AbortError — it's intentional
-    if (err instanceof DOMException && err.name === 'AbortError') return [];
-    return [];
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
   }
+  if (!fallback) return null;
+  try {
+    return await getJson<T>(`${FALLBACK_API}${fallback}`, signal);
+  } catch {
+    return null;
+  }
+}
+
+const mapAll = (list: ApiSong[] | undefined) =>
+  (list ?? []).map(s => mapSong(s)).filter((s): s is Song => s !== null && !!s.src);
+
+type PageResult = { songs: Song[]; total: number };
+
+/** One page of JioSaavn song search results (page is 1-based). */
+async function searchSaavnPage(query: string, page: number, limit: number, signal?: AbortSignal): Promise<PageResult> {
+  try {
+    const q = encodeURIComponent(query);
+    const json = await withFallback<SearchResponse & { data: { total?: number } }>(
+      `?action=search&q=${q}&page=${page}&limit=${limit}`,
+      `/search/songs?query=${q}&page=${page}&limit=${limit}`,
+      signal,
+    );
+    if (!json?.success) return { songs: [], total: 0 };
+    return { songs: mapAll(json.data.results), total: Number(json.data.total) || 0 };
+  } catch {
+    return { songs: [], total: 0 };
+  }
+}
+
+async function searchSaavnSongs(query: string, limit = 20, signal?: AbortSignal): Promise<Song[]> {
+  return (await searchSaavnPage(query, 1, Math.min(limit, 50), signal)).songs;
 }
 
 /** Fetch song details by ID */
 async function fetchSongById(id: string): Promise<Song | null> {
   try {
-    const url = `${API_BASE}/songs/${id}`;
-    const res = await fetch(url, { headers: { Accept: 'application/json' } });
-    if (!res.ok) return null;
-    const json: SongResponse = await res.json();
-    if (!json.success || !json.data?.length) return null;
+    const json = await withFallback<SongResponse>(`?action=song&id=${encodeURIComponent(id)}`, `/songs/${id}`);
+    if (!json?.success || !json.data?.length) return null;
     return mapSong(json.data[0]);
   } catch {
     return null;
@@ -213,7 +239,7 @@ export function getTrendingSongs(limit = 20): Promise<Song[]> {
   const key = `trending:${limit}`;
   return withDedup(key, async () => {
     const [saavn, jamendo] = await Promise.all([
-      searchSaavnSongs('trending hindi songs 2025', limit),
+      getTrending('hindi').then(list => (list.length ? list.slice(0, limit) : searchSaavnSongs(`trending hindi songs ${YEAR}`, limit))),
       getTrendingJamendo(limit),
     ]);
     return dedupSongs([...saavn, ...jamendo]);
@@ -225,8 +251,8 @@ export function getNewReleases(limit = 20): Promise<Song[]> {
   const key = `releases:${limit}`;
   return withDedup(key, async () => {
     const [saavn, jamendo] = await Promise.all([
-      searchSaavnSongs('new hindi songs 2025', limit),
-      searchJamendo('new releases 2025', limit),
+      searchSaavnSongs(`new hindi songs ${YEAR}`, limit),
+      searchJamendo(`new releases ${YEAR}`, limit),
     ]);
     return dedupSongs([...saavn, ...jamendo]);
   });
@@ -263,4 +289,118 @@ export async function refreshJamendoUrls(songs: Song[]): Promise<Song[]> {
 
   const refreshedIds = new Set(refreshed.map(s => s.id));
   return [...refreshed, ...songs.filter(s => !refreshedIds.has(s.id))];
+}
+
+// ─── A–Z catalog: paging, albums, artists, playlists ─────────────────────────
+
+/**
+ * Song search with paging, for "load more" / infinite scroll.
+ * `total` is how many songs JioSaavn has for the query.
+ */
+export function searchSongsPage(query: string, page: number, limit = 30, signal?: AbortSignal): Promise<PageResult> {
+  if (!query.trim()) return Promise.resolve({ songs: [], total: 0 });
+  return searchSaavnPage(query, page, limit, signal);
+}
+
+export type CollectionKind = 'album' | 'playlist' | 'artist';
+
+export type Collection = {
+  id: string;
+  type: CollectionKind;
+  name: string;
+  subtitle: string;
+  imageUrl: string;
+  year?: string;
+  songCount?: number;
+};
+
+export type CollectionDetails = Collection & {
+  songs: Song[];
+  albums?: Collection[];
+  total?: number;
+  lastPage?: boolean;
+};
+
+type ApiCollection = {
+  id: string; type: string; name: string; subtitle?: string; year?: string; songCount?: number;
+  image?: Array<{ quality: string; url: string }>;
+};
+
+function mapCollection(c: ApiCollection): Collection | null {
+  if (!c?.id) return null;
+  const type = (c.type === 'album' || c.type === 'artist' ? c.type : 'playlist') as CollectionKind;
+  return {
+    id: c.id,
+    type,
+    name: decodeHtml(c.name ?? ''),
+    subtitle: decodeHtml(c.subtitle ?? ''),
+    imageUrl: c.image?.find(i => i.quality === '500x500')?.url ?? c.image?.[c.image.length - 1]?.url ?? '',
+    year: c.year,
+    songCount: c.songCount,
+  };
+}
+
+const mapCollections = (list?: ApiCollection[]) =>
+  (list ?? []).map(mapCollection).filter((c): c is Collection => c !== null);
+
+const _collCache = new Map<string, Promise<unknown>>();
+function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const hit = _collCache.get(key) as Promise<T> | undefined;
+  if (hit) return hit;
+  const p = fn().catch(err => { _collCache.delete(key); throw err; });
+  _collCache.set(key, p);
+  return p;
+}
+
+/** Albums, artists and playlists matching a query. */
+export function searchCollections(query: string): Promise<{ albums: Collection[]; artists: Collection[]; playlists: Collection[] }> {
+  const empty = { albums: [], artists: [], playlists: [] };
+  if (!query.trim()) return Promise.resolve(empty);
+  return cached(`all:${query.trim().toLowerCase()}`, async () => {
+    const r = await withFallback<{ success: boolean; data: Record<string, ApiCollection[]> }>(
+      `?action=search-all&q=${encodeURIComponent(query)}`, null);
+    if (!r?.success) return empty;
+    return { albums: mapCollections(r.data.albums), artists: mapCollections(r.data.artists), playlists: mapCollections(r.data.playlists) };
+  }).catch(() => empty);
+}
+
+/** Album / playlist / artist with its songs. `page` continues long lists. */
+export async function getCollection(kind: CollectionKind, id: string, page?: number): Promise<CollectionDetails | null> {
+  const p = page ?? (kind === 'artist' ? 0 : 1);
+  return cached(`${kind}:${id}:${p}`, async () => {
+    const r = await withFallback<{ success: boolean; data: ApiCollection & { songs: ApiSong[]; albums?: ApiCollection[]; singles?: ApiCollection[]; total?: number; lastPage?: boolean } }>(
+      `?action=${kind}&id=${encodeURIComponent(id)}&page=${p}`, null);
+    if (!r?.success) return null;
+    const base = mapCollection({ ...r.data, type: kind, name: r.data.name ?? '' });
+    return {
+      ...(base ?? { id, type: kind, name: '', subtitle: '', imageUrl: '' }),
+      songs: mapAll(r.data.songs),
+      albums: [...mapCollections(r.data.albums), ...mapCollections(r.data.singles)],
+      total: r.data.total,
+      lastPage: r.data.lastPage,
+    };
+  }).catch(() => null);
+}
+
+/** JioSaavn's live trending chart for a language (hindi, english, punjabi, …). */
+export function getTrending(lang = 'hindi'): Promise<Song[]> {
+  return cached(`trending:${lang}`, async () => {
+    const r = await withFallback<{ success: boolean; data: ApiSong[] }>(`?action=trending&lang=${encodeURIComponent(lang)}`, null);
+    return r?.success ? mapAll(r.data) : [];
+  }).catch(() => []);
+}
+
+/** Editorial home feed: charts, new albums, top playlists. */
+export function getHomeFeed(): Promise<{ charts: Collection[]; newAlbums: Collection[]; playlists: Collection[]; trending: Collection[] }> {
+  const empty = { charts: [], newAlbums: [], playlists: [], trending: [] };
+  return cached('home', async () => {
+    const r = await withFallback<{ success: boolean; data: Record<string, ApiCollection[]> }>('?action=home', null);
+    if (!r?.success) return empty;
+    return {
+      charts: mapCollections(r.data.charts),
+      newAlbums: mapCollections(r.data.newAlbums),
+      playlists: mapCollections(r.data.playlists),
+      trending: mapCollections(r.data.trending),
+    };
+  }).catch(() => empty);
 }

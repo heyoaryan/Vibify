@@ -1,0 +1,192 @@
+/**
+ * Vibify for Android & iOS.
+ *
+ * The app shows the deployed Vibify website full-screen, so web, Android and
+ * iOS always run the same, latest version. Native side adds:
+ *   • Google sign-in in the system browser (Google blocks it inside WebViews)
+ *   • Android hardware back button → in-app back
+ *   • Splash screen, safe areas, offline/retry screen
+ *   • Background playback (iOS: UIBackgroundModes audio in app.config.ts)
+ */
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import * as SplashScreen from 'expo-splash-screen';
+import * as WebBrowser from 'expo-web-browser';
+import Constants from 'expo-constants';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
+const WEB_URL: string = (Constants.expoConfig?.extra?.webUrl as string | undefined) ?? 'https://vibify.vercel.app';
+const WEB_ORIGIN = new URL(WEB_URL).origin;
+const AUTH_REDIRECT = 'vibify://auth';
+const BG = '#05090c';
+const BRAND = '#0aa895';
+
+/** Hosts that may load inside the app; everything else opens in the browser. */
+function isInternal(url: string): boolean {
+  if (url.startsWith('about:') || url.startsWith('data:') || url.startsWith('blob:')) return true;
+  try {
+    return new URL(url).origin === WEB_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+/** Pull `vibify_token` / `vibify_auth_error` out of vibify://auth#… */
+function parseAuthResult(url: string): { token?: string; error?: string } {
+  const hash = url.includes('#') ? url.slice(url.indexOf('#') + 1) : url.split('?')[1] ?? '';
+  const params = new URLSearchParams(hash);
+  return {
+    token: params.get('vibify_token') ?? undefined,
+    error: params.get('vibify_auth_error') ?? undefined,
+  };
+}
+
+export default function App() {
+  const webRef = useRef<ComponentRef<typeof WebView>>(null);
+  const canGoBackRef = useRef(false);
+  const [failed, setFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const hideSplash = useCallback(() => {
+    SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
+  // Never leave the splash up forever (e.g. very slow network)
+  useEffect(() => {
+    const t = setTimeout(hideSplash, 6000);
+    return () => clearTimeout(t);
+  }, [hideSplash]);
+
+  // Android back button → go back inside the website; exit only from the start
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (canGoBackRef.current && webRef.current) {
+        webRef.current.goBack();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, []);
+
+  const sendAuthToWeb = useCallback((result: { token?: string; error?: string }) => {
+    const payload = JSON.stringify(result);
+    webRef.current?.injectJavaScript(
+      `window.__vibifyNativeAuth && window.__vibifyNativeAuth(${payload}); true;`,
+    );
+  }, []);
+
+  const onMessage = useCallback(async (event: WebViewMessageEvent) => {
+    let msg: { type?: string; url?: string };
+    try {
+      msg = JSON.parse(event.nativeEvent.data);
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'google-signin' && msg.url?.startsWith(WEB_ORIGIN)) {
+      try {
+        const res = await WebBrowser.openAuthSessionAsync(msg.url, AUTH_REDIRECT);
+        if (res.type === 'success') sendAuthToWeb(parseAuthResult(res.url));
+        else sendAuthToWeb({ error: 'Google sign-in was cancelled' });
+      } catch {
+        sendAuthToWeb({ error: 'Could not open Google sign-in' });
+      }
+      return;
+    }
+
+    if (msg.type === 'open-url' && msg.url) {
+      WebBrowser.openBrowserAsync(msg.url).catch(() => Linking.openURL(msg.url!));
+    }
+  }, [sendAuthToWeb]);
+
+  const onShouldStart = useCallback((req: WebViewNavigation) => {
+    if (isInternal(req.url)) return true;
+    // Google sign-in started by a plain link → system browser flow
+    if (req.url.startsWith('https://accounts.google.com')) return false;
+    if (/^https?:/i.test(req.url)) {
+      WebBrowser.openBrowserAsync(req.url).catch(() => {});
+    } else {
+      Linking.openURL(req.url).catch(() => {});
+    }
+    return false;
+  }, []);
+
+  const retry = () => {
+    setFailed(false);
+    setReloadKey(k => k + 1);
+  };
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar style="light" />
+      <SafeAreaView style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
+        {failed ? (
+          <View style={styles.center}>
+            <Text style={styles.title}>You're offline</Text>
+            <Text style={styles.subtitle}>Check your internet connection and try again.</Text>
+            <Pressable onPress={retry} style={({ pressed }) => [styles.button, pressed && { opacity: 0.8 }]}>
+              <Text style={styles.buttonText}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <WebView
+            key={reloadKey}
+            ref={webRef}
+            source={{ uri: WEB_URL }}
+            style={styles.web}
+            containerStyle={styles.web}
+            originWhitelist={['https://*', 'http://*', 'about:*', 'data:*', 'blob:*']}
+            applicationNameForUserAgent="VibifyApp/1.0"
+            javaScriptEnabled
+            domStorageEnabled
+            cacheEnabled
+            sharedCookiesEnabled
+            mediaPlaybackRequiresUserAction={false}
+            allowsInlineMediaPlayback
+            allowsAirPlayForMediaPlayback
+            allowsBackForwardNavigationGestures
+            allowsLinkPreview={false}
+            bounces={false}
+            overScrollMode="never"
+            contentInsetAdjustmentBehavior="never"
+            setSupportMultipleWindows={false}
+            textZoom={100}
+            pullToRefreshEnabled={false}
+            startInLoadingState
+            renderLoading={() => (
+              <View style={[StyleSheet.absoluteFill, styles.center]}>
+                <ActivityIndicator color={BRAND} size="large" />
+              </View>
+            )}
+            onLoadEnd={hideSplash}
+            onNavigationStateChange={(nav) => { canGoBackRef.current = nav.canGoBack; }}
+            onShouldStartLoadWithRequest={onShouldStart}
+            onMessage={onMessage}
+            onError={() => { hideSplash(); setFailed(true); }}
+            onHttpError={(e) => {
+              if (e.nativeEvent.statusCode >= 500 && e.nativeEvent.url === WEB_URL) setFailed(true);
+            }}
+            onContentProcessDidTerminate={() => webRef.current?.reload()}
+            onRenderProcessGone={() => setReloadKey(k => k + 1)}
+          />
+        )}
+      </SafeAreaView>
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: BG },
+  web: { flex: 1, backgroundColor: BG },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: BG, padding: 32 },
+  title: { color: '#f2f6f7', fontSize: 20, fontWeight: '700' },
+  subtitle: { color: '#8a9aa3', fontSize: 14, marginTop: 8, textAlign: 'center' },
+  button: { marginTop: 24, backgroundColor: BRAND, paddingHorizontal: 28, paddingVertical: 12, borderRadius: 999 },
+  buttonText: { color: BG, fontSize: 15, fontWeight: '700' },
+});

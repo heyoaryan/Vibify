@@ -1,0 +1,65 @@
+import type { ExpoConfig } from 'expo/config';
+
+/**
+ * The website the app shows. Set VIBIFY_WEB_URL in eas.json (per build profile)
+ * or in your shell for `npx expo start`. Must be the deployed Vercel URL, e.g.
+ * https://vibify.vercel.app — the app loads it in a full-screen WebView, so the
+ * website and the app always stay identical.
+ */
+const WEB_URL = (process.env.VIBIFY_WEB_URL ?? 'https://vibify.vercel.app').replace(/\/+$/, '');
+
+const BG = '#05090c';
+
+const config: ExpoConfig = {
+  name: 'Vibify',
+  slug: 'vibify',
+  scheme: 'vibify',
+  version: '1.0.0',
+  orientation: 'portrait',
+  icon: './assets/icon.png',
+  userInterfaceStyle: 'dark',
+  backgroundColor: BG,
+  ios: {
+    bundleIdentifier: 'com.veducore.vibify',
+    buildNumber: '1',
+    supportsTablet: true,
+    infoPlist: {
+      // Keep music playing with the screen locked / app in background
+      UIBackgroundModes: ['audio'],
+      ITSAppUsesNonExemptEncryption: false,
+    },
+  },
+  android: {
+    package: 'com.veducore.vibify',
+    versionCode: 1,
+    adaptiveIcon: {
+      backgroundColor: BG,
+      foregroundImage: './assets/android-icon-foreground.png',
+      backgroundImage: './assets/android-icon-background.png',
+      monochromeImage: './assets/android-icon-monochrome.png',
+    },
+    permissions: ['android.permission.INTERNET', 'android.permission.WAKE_LOCK'],
+    predictiveBackGestureEnabled: false,
+  },
+  web: {
+    favicon: './assets/favicon.png',
+  },
+  plugins: [
+    'expo-web-browser',
+    [
+      'expo-splash-screen',
+      {
+        image: './assets/splash-icon.png',
+        imageWidth: 180,
+        resizeMode: 'contain',
+        backgroundColor: BG,
+        dark: { image: './assets/splash-icon.png', backgroundColor: BG },
+      },
+    ],
+  ],
+  extra: {
+    webUrl: WEB_URL,
+  },
+};
+
+export default config;

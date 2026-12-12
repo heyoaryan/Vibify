@@ -71,6 +71,14 @@ export function NavProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    // Album / artist / playlist pages go back to where they were opened from
+    // (e.g. search results or another artist), not all the way home.
+    if (view.name === 'collection') {
+      // navigate() pushed a browser entry; popping it lets popstate do the work
+      window.history.back();
+      return;
+    }
+
     // Any other view → always go home, never exit the app
     setHistory([{ name: 'home' }]);
     window.history.replaceState({ view: { name: 'home' } }, '');
@@ -84,6 +92,10 @@ export function NavProvider({ children }: { children: ReactNode }) {
     const handlePopState = (_e: PopStateEvent) => {
       // Browser back button — always go home instead of exiting
       const current = currentViewRef.current;
+      if (current.name === 'collection') {
+        setHistory((h) => (h.length > 1 ? h.slice(0, -1) : [{ name: 'home' }]));
+        return;
+      }
       if (current.name !== 'home') {
         setHistory([{ name: 'home' }]);
         window.history.replaceState({ view: { name: 'home' } }, '');

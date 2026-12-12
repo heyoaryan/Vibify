@@ -10,10 +10,9 @@ import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PWAInstallProvider } from './pwaInstall';
 import { NoticeModal } from './components/NoticeModal';
 import { VibifyLogo } from './components/VibifyLogo';
-import { useIsLoggedIn } from './auth';
-import { supabase } from './supabase';
-import { loadLikesFromSupabase } from './likes';
-import { loadHistoryFromSupabase } from './history';
+import { useIsLoggedIn, useAuthReady } from './auth';
+import { loadLikesFromServer } from './likes';
+import { loadHistoryFromServer } from './history';
 
 // ─── Lazy-loaded views ────────────────────────────────────────────────────────
 // Each view is only downloaded when first navigated to, keeping the initial
@@ -21,6 +20,7 @@ import { loadHistoryFromSupabase } from './history';
 const HomeView       = lazy(() => import('./views/HomeView').then(m => ({ default: m.HomeView })));
 const SearchView     = lazy(() => import('./views/SearchView').then(m => ({ default: m.SearchView })));
 const LibraryView    = lazy(() => import('./views/LibraryView').then(m => ({ default: m.LibraryView })));
+const CollectionView = lazy(() => import('./views/CollectionView').then(m => ({ default: m.CollectionView })));
 const PlaylistView   = lazy(() => import('./views/PlaylistView').then(m => ({ default: m.PlaylistView })));
 const RoomView       = lazy(() => import('./views/RoomView').then(m => ({ default: m.RoomView })));
 const NowPlayingView = lazy(() => import('./views/NowPlayingView').then(m => ({ default: m.NowPlayingView })));
@@ -59,6 +59,7 @@ function ViewRouter({ onNavigate }: { onNavigate: () => void }) {
       case 'search':   return <SearchView />;
       case 'library':  return <LibraryView />;
       case 'playlist': return <PlaylistView id={view.id} />;
+      case 'collection': return <CollectionView key={`${view.kind}:${view.id}`} kind={view.kind} id={view.id} title={view.title} />;
       case 'room':     return <RoomView />;
       case 'account':  return <AccountView />;
       case 'settings': return <SettingsView />;
@@ -211,9 +212,9 @@ export default function App() {
   const isLoggedIn = useIsLoggedIn();
   const [guestLimitOpen, setGuestLimitOpen] = useState(false);
 
-  // authReady flips to true once Supabase has resolved the initial session.
-  // Without this, signed-in users see a login flash on every page load.
-  const [authReady, setAuthReady] = useState(false);
+  // authReady flips to true once the stored session has been checked
+  // (instantly when a cached profile exists). Prevents a login-screen flash.
+  const authReady = useAuthReady();
 
   // ── Portrait lock ──────────────────────────────────────────────────────────
   // screen.orientation.lock() only works in a PWA (standalone / fullscreen
@@ -233,18 +234,12 @@ export default function App() {
     tryLock();
   }, []);
 
-  useEffect(() => {
-    // getSession() resolves immediately if a session is cached in localStorage;
-    // it makes a network call only when a token refresh is needed.
-    supabase.auth.getSession().then(() => setAuthReady(true));
-  }, []);
-
-  // When a real user signs in (or is already signed in on load), pull their
-  // liked songs and play history from Supabase so data is in sync across devices.
+  // When a user signs in (or is already signed in on load), pull their liked
+  // songs, history and listening time so every device shows the same library.
   useEffect(() => {
     if (isLoggedIn) {
-      loadLikesFromSupabase();
-      loadHistoryFromSupabase();
+      loadLikesFromServer();
+      loadHistoryFromServer();
     }
   }, [isLoggedIn]);
 

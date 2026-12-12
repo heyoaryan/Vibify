@@ -153,7 +153,7 @@ function ensureAudioContext() {
  *
  * Returns [active, next] for the pair that should play this song.
  */
-function pickAudioPair(song: Song): [HTMLAudioElement, HTMLAudioElement] | [null, null] {
+function pickAudioPair(song: Song): [HTMLAudioElement | null, HTMLAudioElement | null] {
   if (getSettings().audioEnhancement && isJamendoId(song.id)) {
     return [audioAcors, audioBcors];
   }
