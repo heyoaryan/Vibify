@@ -2,23 +2,28 @@
  * Native audio for the Vibify app.
  *
  * The website (in the WebView) sends playback commands; this plays them with
- * expo-audio so Android/iOS show a media notification + lock-screen controls,
- * keep playing in the background, and open the app when the notification is
- * tapped. A 3-track playlist [previous, current, next] lets the lock screen's
- * next / previous buttons work; when the user presses them we tell the website,
- * which advances its queue and sends the new song.
+ * expo-audio so Android/iOS show a media notification + lock-screen controls
+ * (with progress and time), keep playing in the background, and open the app
+ * when the notification is tapped.
+ *
+ * The native playlist mirrors the website's queue. Changing songs is a
+ * skipTo() on that playlist — it is NOT torn down and rebuilt per song, and the
+ * lock screen is activated once (later only its metadata is updated). Rebuilding
+ * per song re-created the media session mid-transition, which left the lock
+ * screen showing "--:--" and another track's length.
  */
 import { createAudioPlaylist, setAudioModeAsync, type AudioMetadata, type AudioPlaylist } from 'expo-audio';
 
+type WebMeta = { title: string; artist: string; album?: string; artworkUrl?: string };
+
 export type WebAudioCommand =
-  | { cmd: 'play'; src: string; at?: number; volume?: number; prev?: string; next?: string; meta?: WebMeta | null }
+  | { cmd: 'play'; src: string; at?: number; volume?: number; queue?: string[]; index?: number; meta?: WebMeta | null }
+  | { cmd: 'queue'; queue: string[]; index: number }
   | { cmd: 'pause' }
   | { cmd: 'seek'; at: number }
   | { cmd: 'volume'; volume: number }
   | { cmd: 'meta'; meta: WebMeta }
   | { cmd: 'stop' };
-
-type WebMeta = { title: string; artist: string; album?: string; artworkUrl?: string };
 
 export type NativeAudioEvent =
   | { kind: 'status'; currentTime: number; duration: number; playing: boolean; isBuffering: boolean }
@@ -28,16 +33,19 @@ export type NativeAudioEvent =
 
 const LOCK_OPTIONS = { showNextTrack: true, showPreviousTrack: true };
 
-function toMeta(m?: WebMeta | null): AudioMetadata | undefined {
-  if (!m) return undefined;
+function toMeta(m?: WebMeta | null): AudioMetadata {
+  if (!m) return {};
   return { title: m.title, artist: m.artist, albumTitle: m.album ?? 'Vibify', artworkUrl: m.artworkUrl };
 }
 
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((u, i) => u === b[i]);
+const isPrefix = (a: string[], b: string[]) => a.length <= b.length && a.every((u, i) => u === b[i]);
+
 export class NativeAudioController {
   private playlist: AudioPlaylist | null = null;
-  private loadedSrc = '';
-  private needsRebuild = false;
-  private ignoreTrackChangeUntil = 0;
+  private sources: string[] = [];          // what the native playlist currently holds
+  private index = 0;                       // the index we asked for
+  private pending: { queue: string[]; index: number } | null = null; // applied at the next song change
   private finishedAt = 0;
   private lockScreenActive = false;
   private meta: WebMeta | null = null;
@@ -68,39 +76,69 @@ export class NativeAudioController {
         isBuffering: !!s.isBuffering,
       });
     });
-    const trackSub = pl.addListener('trackChanged', ({ currentIndex }) => {
-      if (Date.now() < this.ignoreTrackChangeUntil) return;
-      this.needsRebuild = true;
-      // A song finishing advances the playlist by itself — that's "ended", not a button press
-      if (Date.now() - this.finishedAt < 2000) return;
-      if (currentIndex === 2) this.emit({ kind: 'remote', action: 'next' });
-      else if (currentIndex === 0) this.emit({ kind: 'remote', action: 'previous' });
+    const trackSub = pl.addListener('trackChanged', ({ currentIndex, previousIndex }) => {
+      if (currentIndex === this.index) return; // the change we asked for
+      this.index = currentIndex;
+      // A song finishing advances by itself — the website handles that via "ended"
+      if (Date.now() - this.finishedAt < 2500) return;
+      // Otherwise it was the lock screen / notification / headphone button
+      this.emit({ kind: 'remote', action: currentIndex > previousIndex ? 'next' : 'previous' });
     });
     this.subs.push(statusSub as unknown as { remove: () => void }, trackSub as unknown as { remove: () => void });
   }
 
-  private rebuild(src: string, prev: string | undefined, next: string | undefined, at: number) {
+  /** Replace the whole native playlist (only when the queue really changed). */
+  private load(queue: string[], index: number, at: number) {
     const pl = this.playlist;
     if (!pl) return;
-    this.ignoreTrackChangeUntil = Date.now() + 1200;
+    this.index = index; // set first so the resulting trackChanged is recognised as ours
     pl.clear();
-    pl.add({ uri: prev || src });
-    pl.add({ uri: src });
-    pl.add({ uri: next || src });
-    pl.skipTo(1);
+    queue.forEach(uri => pl.add({ uri }));
+    this.sources = [...queue];
+    this.pending = null;
+    pl.skipTo(index);
+    this.index = index;
     if (at > 1) pl.seekTo(at).catch(() => {});
-    pl.play();
-    this.loadedSrc = src;
-    this.needsRebuild = false;
-    this.activateLockScreen();
+  }
+
+  private skip(index: number) {
+    const pl = this.playlist;
+    if (!pl) return;
+    this.index = index;
+    // Already on it (e.g. the lock screen moved there first): don't restart the song
+    if (pl.currentIndex === index) return;
+    pl.skipTo(index);
+  }
+
+  /** Bring the native playlist in line with the website's queue. */
+  private syncQueue(queue: string[], index: number, songChanging: boolean, at = 0) {
+    const pl = this.playlist;
+    if (!pl || !queue.length) return;
+    if (sameList(queue, this.sources)) {
+      this.skip(index);
+    } else if (isPrefix(this.sources, queue) && this.sources.length > 0) {
+      // songs were appended (autoplay / add to queue): extend without interrupting
+      queue.slice(this.sources.length).forEach(uri => pl.add({ uri }));
+      this.sources = [...queue];
+      this.skip(index);
+    } else if (!songChanging && this.sources[pl.currentIndex] === queue[index]) {
+      // the same song keeps playing — don't interrupt it, apply at the next change
+      this.pending = { queue, index };
+    } else {
+      this.load(queue, index, at);
+    }
   }
 
   private activateLockScreen() {
     const pl = this.playlist;
     if (!pl) return;
     try {
-      pl.setActiveForLockScreen(true, toMeta(this.meta), LOCK_OPTIONS);
-      this.lockScreenActive = true;
+      if (!this.lockScreenActive) {
+        pl.setActiveForLockScreen(true, toMeta(this.meta), LOCK_OPTIONS);
+        this.lockScreenActive = true;
+      } else {
+        pl.updateLockScreenMetadata(toMeta(this.meta));
+      }
     } catch { /* lock screen unavailable */ }
   }
 
@@ -113,17 +151,23 @@ export class NativeAudioController {
           if (command.meta) this.meta = command.meta;
           if (typeof command.volume === 'number') pl.volume = command.volume;
           const at = command.at ?? 0;
-          if (command.src === this.loadedSrc && !this.needsRebuild) {
-            if (Math.abs((pl.currentTime || 0) - at) > 2 && at > 0) pl.seekTo(at).catch(() => {});
-            pl.play();
-            if (!this.lockScreenActive) this.activateLockScreen();
+          const queue = command.queue?.length ? command.queue : [command.src];
+          const index = command.queue?.length ? Math.max(0, Math.min(command.index ?? 0, queue.length - 1)) : 0;
+          const songChanging = this.sources[pl.currentIndex] !== command.src;
+
+          if (this.pending && songChanging) {
+            this.load(queue, index, at);
           } else {
-            // keep position when only the neighbours changed (after a lock-screen skip)
-            const keepAt = command.src === this.loadedSrc ? Math.max(at, pl.currentTime || 0) : at;
-            this.rebuild(command.src, command.prev, command.next, keepAt);
+            this.syncQueue(queue, index, songChanging, at);
           }
+          if (!songChanging && at > 0 && Math.abs((pl.currentTime || 0) - at) > 2) pl.seekTo(at).catch(() => {});
+          pl.play();
+          this.activateLockScreen();
           break;
         }
+        case 'queue':
+          this.syncQueue(command.queue, command.index, false);
+          break;
         case 'pause':
           pl.pause();
           break;
@@ -135,12 +179,13 @@ export class NativeAudioController {
           break;
         case 'meta':
           this.meta = command.meta;
-          if (this.lockScreenActive) pl.updateLockScreenMetadata(toMeta(command.meta) ?? {});
+          if (this.lockScreenActive) pl.updateLockScreenMetadata(toMeta(command.meta));
           break;
         case 'stop':
           pl.pause();
           pl.clear();
-          this.loadedSrc = '';
+          this.sources = [];
+          this.pending = null;
           if (this.lockScreenActive) { pl.clearLockScreenControls(); this.lockScreenActive = false; }
           break;
       }

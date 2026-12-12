@@ -17,7 +17,7 @@ import { recordPlay, addListenSeconds, flushListenSeconds } from './history';
 import { getAutoplaySongs } from './recommendations';
 import { getJamendoTrackUrl, isJamendoId } from './jamendo';
 import { getSongDetails } from './saavn';
-import { NativeAudio, hasNativeAudio, onNativeRemote, setNativeMetadata, setNativeNeighbours } from './nativeAudio';
+import { NativeAudio, hasNativeAudio, onNativeRemote, setNativeMetadata, setNativeQueue } from './nativeAudio';
 
 // ─── Context is split into two parts ─────────────────────────────────────────
 // 1. PlayerContext  — stable state that changes only on song/control changes
@@ -355,11 +355,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const current = queue[index] ?? null;
 
-  // Native app: give the lock screen the neighbouring tracks (enables its
-  // next / previous buttons). Declared before the loading effect on purpose.
+  // Native app: mirror the queue to the native player (lock-screen next /
+  // previous + correct time). Declared before the loading effect on purpose.
   useEffect(() => {
     if (!hasNativeAudio()) return;
-    setNativeNeighbours(queue[index - 1]?.src || undefined, queue[index + 1]?.src || undefined);
+    setNativeQueue(queue.map(s => s.src || ''), index);
   }, [queue, index]);
 
   // Keep refs for use in callbacks without stale closures

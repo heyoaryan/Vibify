@@ -40,7 +40,9 @@ function send(msg: Record<string, unknown>) {
 export type LockScreenMeta = { title: string; artist: string; album?: string; artworkUrl?: string };
 
 let _meta: LockScreenMeta | null = null;
-let _neighbours: { prev?: string; next?: string } = {};
+let _queue: { srcs: string[]; index: number } = { srcs: [], index: 0 };
+const QUEUE_WINDOW_BACK = 50;
+const QUEUE_MAX = 200;
 let _remote: { next?: () => void; previous?: () => void } = {};
 
 /** Song info for the lock screen / notification. */
@@ -49,9 +51,27 @@ export function setNativeMetadata(meta: LockScreenMeta | null) {
   if (meta && NativeAudio.active?.src) send({ cmd: 'meta', meta });
 }
 
-/** Neighbouring tracks so the lock-screen next/previous buttons are available. */
-export function setNativeNeighbours(prev?: string, next?: string) {
-  _neighbours = { prev, next };
+/**
+ * The play queue (song URLs) and the current position in it. The native
+ * player holds the same list so lock-screen next / previous work and the
+ * lock screen shows the right song's time. Sent as a window around `index`.
+ */
+export function setNativeQueue(srcs: string[], index: number) {
+  const start = Math.max(0, index - QUEUE_WINDOW_BACK);
+  const win = srcs.slice(start, start + QUEUE_MAX);
+  const next = { srcs: win, index: index - start };
+  const changed = next.index !== _queue.index || next.srcs.length !== _queue.srcs.length || next.srcs.some((u, i) => u !== _queue.srcs[i]);
+  _queue = next;
+  if (changed && NativeAudio.active?.src) send({ cmd: 'queue', queue: queueWith(NativeAudio.active.src), index: _queue.index });
+}
+
+/** The queue with the current slot set to the URL actually being played. */
+function queueWith(currentSrc: string): string[] {
+  const q = _queue.srcs.length ? [..._queue.srcs] : [currentSrc];
+  const i = _queue.srcs.length ? _queue.index : 0;
+  q[i] = currentSrc;
+  // Songs whose URL isn't known yet: keep the slot (so indexes line up) with the current URL
+  return q.map(u => u || currentSrc);
 }
 
 /** What to do when next / previous is pressed on the lock screen or notification. */
@@ -141,8 +161,8 @@ export class NativeAudio extends EventTarget {
       src: this._src,
       at,
       volume: this._muted ? 0 : this._volume,
-      prev: _neighbours.prev,
-      next: _neighbours.next,
+      queue: queueWith(this._src),
+      index: _queue.srcs.length ? _queue.index : 0,
       meta: _meta,
     });
   }
