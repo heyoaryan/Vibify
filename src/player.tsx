@@ -51,6 +51,12 @@ type PlayerContextValue = {
   jumpToQueueItem: (songId: string) => void;
   /** Stop playback and clear the queue (used when leaving a room) */
   clearPlayer: () => void;
+  /** Remove an upcoming/past song from the queue (never the current one) */
+  removeFromQueue: (songId: string) => void;
+  /** Move an upcoming song one step up (-1) or down (+1) within "Up next" */
+  moveInQueue: (songId: string, dir: -1 | 1) => void;
+  /** Drop every song after the current one */
+  clearUpNext: () => void;
 };
 
 type PlaybackContextValue = {
@@ -1120,6 +1126,35 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setIsPlaying(true);
   }, [clearCrossfadeState, clearRetryState]);
 
+  const removeFromQueue = useCallback((songId: string) => {
+    const q = queueRef.current;
+    const i = q.findIndex((s) => s.id === songId);
+    const cur = indexRef.current;
+    if (i < 0 || i === cur) return;
+    setQueue(q.filter((_, k) => k !== i));
+    if (i < cur) setIndex(cur - 1); // keep pointing at the same current song
+    sourceQueueRef.current = sourceQueueRef.current.filter((s) => s.id !== songId);
+  }, []);
+
+  const moveInQueue = useCallback((songId: string, dir: -1 | 1) => {
+    const q = queueRef.current;
+    const i = q.findIndex((s) => s.id === songId);
+    const j = i + dir;
+    if (i < 0 || i <= indexRef.current || j <= indexRef.current || j >= q.length) return;
+    const nextQ = [...q];
+    [nextQ[i], nextQ[j]] = [nextQ[j], nextQ[i]];
+    setQueue(nextQ);
+  }, []);
+
+  const clearUpNext = useCallback(() => {
+    const q = queueRef.current;
+    const cur = indexRef.current;
+    const keep = q.slice(0, cur + 1);
+    setQueue(keep);
+    const keepIds = new Set(keep.map((s) => s.id));
+    sourceQueueRef.current = sourceQueueRef.current.filter((s) => keepIds.has(s.id));
+  }, []);
+
   /** Stop playback and wipe the queue — called when the user leaves a room */
   const clearPlayer = useCallback(() => {
     clearCrossfadeState();
@@ -1176,11 +1211,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       repeat, shuffle, hasStarted,
       playSongs, togglePlay, next, prev, seek, setVolume, toggleMute,
       cycleRepeat, toggleShuffle, playNext, jumpToQueueItem, clearPlayer,
+      removeFromQueue, moveInQueue, clearUpNext,
     }),
     [
       queue, index, current, isPlaying, volume, muted,
       repeat, shuffle, hasStarted, playSongs, togglePlay, next, prev, seek,
       setVolume, toggleMute, cycleRepeat, toggleShuffle, playNext, jumpToQueueItem, clearPlayer,
+      removeFromQueue, moveInQueue, clearUpNext,
     ],
   );
 

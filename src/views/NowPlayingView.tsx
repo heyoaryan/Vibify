@@ -2,6 +2,7 @@ import {
   ChevronDown, Heart, ListMusic, Mic2, MoreHorizontal,
   Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
   Share2, ListPlus, User, Info, X, Check, ChevronRight,
+  ChevronUp, History, Sparkles,
 } from 'lucide-react';
 import { useState, useEffect, useRef, memo, useMemo } from 'react';
 import { openArtist } from '../openArtist';
@@ -40,6 +41,7 @@ import { Artwork } from '../components/Artwork';
 import { SeekSlider } from '../components/Sliders';
 import { Lyrics } from '../components/Lyrics';
 import { useLikes } from '../likes';
+import { getSettings } from '../settings';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared backdrop + portal wrapper
@@ -266,8 +268,31 @@ function ActionRow({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Queue Drawer  (full list of upcoming songs)
+// Queue  — bottom sheet on phones, side panel on desktop
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Thin live progress bar for the now-playing card (own 60fps subscription). */
+const QueueProgress = memo(function QueueProgress({ fallback }: { fallback: number }) {
+  const { position, duration } = usePlayback();
+  const d = duration || fallback || 1;
+  return (
+    <div className="mt-2 h-[3px] w-full overflow-hidden rounded-full bg-white/15">
+      <div className="h-full rounded-full bg-white" style={{ width: `${Math.min(100, (position / d) * 100)}%` }} />
+    </div>
+  );
+});
+
+function EqBars({ size = 'md' }: { size?: 'sm' | 'md' }) {
+  return (
+    <span className={`flex items-end gap-[2px] ${size === 'sm' ? 'h-3' : 'h-4'}`}>
+      {[0.6, 1, 0.4, 0.8].map((h, i) => (
+        <span key={i} className="w-[3px] rounded-full bg-white animate-bar-rise"
+          style={{ height: `${h * 100}%`, animationDelay: `${i * 0.14}s` }} />
+      ))}
+    </span>
+  );
+}
+
 function QueueDrawer({
   queue,
   currentIndex,
@@ -279,152 +304,171 @@ function QueueDrawer({
   onPlay: (id: string) => void;
   onClose: () => void;
 }) {
+  const { isPlaying, shuffle, repeat, toggleShuffle, cycleRepeat, removeFromQueue, moveInQueue, clearUpNext } = usePlayer();
+  const [showHistory, setShowHistory] = useState(false);
   const nowPlaying = queue[currentIndex];
   const upNext     = queue.slice(currentIndex + 1);
-  const played     = queue.slice(0, currentIndex);
+  const played     = queue.slice(0, currentIndex).reverse();
+  const minutesLeft = Math.round(upNext.reduce((t, s) => t + (s.duration || 0), 0) / 60);
+  const autoPlay = getSettings().autoPlay;
+
+  // Lock scroll + Escape, same as the other sheets
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', h);
+    return () => { document.body.style.overflow = prev; document.removeEventListener('keydown', h); };
+  }, [onClose]);
+
+  const chip = (active: boolean) =>
+    `flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+      active ? 'bg-white text-ink-950' : 'bg-white/10 text-white/80 hover:bg-white/15'}`;
 
   return (
-    <Overlay onClose={onClose}>
+    <div className="fixed inset-0 z-[70] flex items-end justify-center lg:items-stretch lg:justify-end" role="dialog" aria-modal="true" aria-label="Queue">
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={onClose} />
+
       <div
-        className={[
-          'relative z-10 flex w-full flex-col overflow-hidden',
-          // mobile: 80% of screen height, slide up from bottom
-          'h-[80dvh] rounded-t-3xl',
-          // desktop: centered modal, fixed size
-          'sm:mb-6 sm:h-[70dvh] sm:max-w-md sm:rounded-3xl',
-          'animate-sheet-up sm:animate-sheet-in',
-          'border border-white/10 bg-ink-900/96 shadow-2xl backdrop-blur-2xl',
-        ].join(' ')}
+        className="relative z-10 flex h-[88dvh] w-full flex-col overflow-hidden rounded-t-[28px] border border-white/10 shadow-2xl animate-sheet-up
+          lg:h-full lg:w-[420px] lg:rounded-none lg:rounded-l-[28px] lg:border-y-0 lg:border-r-0 lg:animate-fade-in"
         onClick={e => e.stopPropagation()}
       >
-        {/* Drag handle */}
-        <div className="flex justify-center pb-1 pt-3 sm:hidden">
-          <div className="h-[5px] w-12 rounded-full bg-white/20" />
-        </div>
-
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
-          <div>
-            <p className="font-display text-base font-bold text-white">Queue</p>
-            <p className="text-xs text-white/40">{upNext.length} songs up next</p>
-          </div>
-          <button
-            onClick={onClose}
-            aria-label="Close queue"
-            className="grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white/60
-              transition-colors hover:bg-white/20 hover:text-white"
-          >
-            <X size={17} />
-          </button>
-        </div>
-
-        {/* Scrollable list */}
-        <div className="no-scrollbar flex-1 overflow-y-auto">
-
-          {/* Now playing */}
-          {nowPlaying && (
-            <section className="px-4 pt-4 pb-2">
-              <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-brand-400/80">
-                Now playing
-              </p>
-              <QueueRow
-                song={nowPlaying}
-                isCurrent
-                onPlay={() => { onPlay(nowPlaying.id); onClose(); }}
-              />
-            </section>
-          )}
-
-          {/* Up next */}
-          {upNext.length > 0 && (
-            <section className="px-4 pb-2">
-              <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-white/30">
-                Up next
-              </p>
-              <div className="space-y-0.5">
-                {upNext.map(s => (
-                  <QueueRow
-                    key={s.id}
-                    song={s}
-                    onPlay={() => { onPlay(s.id); onClose(); }}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Previously played */}
-          {played.length > 0 && (
-            <section className="px-4 pb-6">
-              <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-white/20">
-                Previously played
-              </p>
-              <div className="space-y-0.5 opacity-50">
-                {[...played].reverse().map(s => (
-                  <QueueRow
-                    key={s.id}
-                    song={s}
-                    onPlay={() => { onPlay(s.id); onClose(); }}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {queue.length === 0 && (
-            <div className="flex h-40 items-center justify-center text-sm text-white/30">
-              Queue is empty
-            </div>
-          )}
-        </div>
-      </div>
-    </Overlay>
-  );
-}
-
-function QueueRow({
-  song,
-  isCurrent = false,
-  onPlay,
-}: {
-  song: Song;
-  isCurrent?: boolean;
-  onPlay: () => void;
-}) {
-  return (
-    <button
-      onClick={onPlay}
-      className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left
-        transition-colors hover:bg-white/[0.07] active:bg-white/10
-        ${isCurrent ? 'bg-brand-500/10 ring-1 ring-brand-400/20' : ''}`}
-    >
-      <div className="relative shrink-0">
-        <Artwork
-          title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl}
-          className="h-11 w-11" rounded="rounded-xl"
-        />
-        {isCurrent && (
-          <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/40">
-            <span className="flex items-end gap-[2px] h-4">
-              {[0.6, 1, 0.4].map((h, i) => (
-                <span
-                  key={i}
-                  className="w-[3px] rounded-full bg-brand-400 animate-bar-rise"
-                  style={{ height: `${h * 100}%`, animationDelay: `${i * 0.15}s` }}
-                />
-              ))}
-            </span>
-          </div>
+        {/* Glassy background tinted by the current artwork */}
+        <div className="absolute inset-0 bg-ink-950" />
+        {nowPlaying?.imageUrl && (
+          <img src={nowPlaying.imageUrl} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-150 object-cover opacity-70 blur-3xl" />
         )}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-ink-950/60 to-ink-950/90" />
+
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* Handle (phones) */}
+          <div className="flex justify-center pt-3 lg:hidden">
+            <div className="h-[5px] w-10 rounded-full bg-white/30" />
+          </div>
+
+          {/* Header */}
+          <div className="flex shrink-0 items-start justify-between px-5 pb-3 pt-3 lg:pt-7">
+            <div>
+              <h2 className="font-display text-2xl font-bold text-white">Queue</h2>
+              <p className="mt-0.5 text-xs font-medium text-white/55">
+                {upNext.length ? `${upNext.length} song${upNext.length === 1 ? '' : 's'} up next${minutesLeft ? ` · ${minutesLeft} min` : ''}` : 'Nothing up next'}
+              </p>
+            </div>
+            <button onClick={onClose} aria-label="Close queue"
+              className="grid h-9 w-9 place-items-center rounded-full bg-white/10 text-white/80 transition hover:bg-white/20 hover:text-white">
+              <X size={17} />
+            </button>
+          </div>
+
+          {/* Playback mode chips */}
+          <div className="flex shrink-0 gap-2 px-5 pb-4">
+            <button onClick={toggleShuffle} className={chip(shuffle)} aria-pressed={shuffle}>
+              <Shuffle size={14} /> Shuffle
+            </button>
+            <button onClick={cycleRepeat} className={chip(repeat !== 'off')} aria-label="Repeat">
+              {repeat === 'one' ? <Repeat1 size={14} /> : <Repeat size={14} />}
+              {repeat === 'one' ? 'Repeat one' : repeat === 'all' ? 'Repeat all' : 'Repeat'}
+            </button>
+          </div>
+
+          <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pb-8">
+            {/* Now playing card */}
+            {nowPlaying && (
+              <div className="mx-2 mb-5 flex items-center gap-3.5 rounded-2xl bg-white/[0.09] p-3 ring-1 ring-white/10">
+                <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl shadow-lg">
+                  <Artwork title={nowPlaying.title} hue={nowPlaying.hue} hue2={nowPlaying.hue2} imageUrl={nowPlaying.imageUrl} className="h-full w-full" rounded="rounded-xl" />
+                  {isPlaying && (
+                    <div className="absolute inset-0 grid place-items-center bg-black/35"><EqBars /></div>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-white/55">Now playing</p>
+                  <p className="mt-0.5 truncate text-[15px] font-semibold text-white">{nowPlaying.title}</p>
+                  <p className="truncate text-xs text-white/60">{nowPlaying.artist}</p>
+                  <QueueProgress fallback={nowPlaying.duration} />
+                </div>
+              </div>
+            )}
+
+            {/* Up next */}
+            <div className="mb-1 flex items-center justify-between px-2">
+              <p className="text-sm font-bold text-white">Up next</p>
+              {upNext.length > 0 && (
+                <button onClick={clearUpNext} className="rounded-full px-2.5 py-1 text-xs font-semibold text-white/55 transition hover:bg-white/10 hover:text-white">
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {upNext.length === 0 ? (
+              <div className="mx-2 mt-2 flex items-center gap-3 rounded-2xl border border-dashed border-white/15 px-4 py-5 text-sm text-white/55">
+                <Sparkles size={18} className="shrink-0 text-brand-300" />
+                {autoPlay ? 'Autoplay is on — similar songs will keep playing after this one.' : 'Your queue ends after this song.'}
+              </div>
+            ) : (
+              <ul className="space-y-0.5">
+                {upNext.map((s, i) => (
+                  <li key={s.id} className="group flex items-center gap-1 rounded-xl pr-1 transition-colors hover:bg-white/[0.07]">
+                    <button onClick={() => { onPlay(s.id); onClose(); }} className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2 text-left">
+                      <span className="w-5 shrink-0 text-center text-xs font-semibold tabular-nums text-white/40">{i + 1}</span>
+                      <Artwork title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl} className="h-12 w-12 shrink-0" rounded="rounded-lg" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-white">{s.title}</span>
+                        <span className="block truncate text-xs text-white/50">{s.artist}</span>
+                      </span>
+                      <span className="hidden shrink-0 text-xs tabular-nums text-white/35 sm:block lg:group-hover:hidden">{formatTime(s.duration)}</span>
+                    </button>
+                    <div className="flex shrink-0 flex-col lg:hidden lg:group-hover:flex">
+                      <button onClick={() => moveInQueue(s.id, -1)} disabled={i === 0} aria-label={`Move ${s.title} up`}
+                        className="grid h-6 w-7 place-items-center rounded-md text-white/50 transition hover:bg-white/10 hover:text-white disabled:opacity-20">
+                        <ChevronUp size={15} />
+                      </button>
+                      <button onClick={() => moveInQueue(s.id, 1)} disabled={i === upNext.length - 1} aria-label={`Move ${s.title} down`}
+                        className="grid h-6 w-7 place-items-center rounded-md text-white/50 transition hover:bg-white/10 hover:text-white disabled:opacity-20">
+                        <ChevronDown size={15} />
+                      </button>
+                    </div>
+                    <button onClick={() => removeFromQueue(s.id)} aria-label={`Remove ${s.title} from queue`}
+                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-white/45 transition hover:bg-white/10 hover:text-white lg:opacity-0 lg:group-hover:opacity-100">
+                      <X size={16} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {/* History */}
+            {played.length > 0 && (
+              <div className="mt-6">
+                <button onClick={() => setShowHistory(v => !v)}
+                  className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm font-bold text-white/70 transition hover:bg-white/[0.06]">
+                  <History size={15} /> History
+                  <span className="text-xs font-semibold text-white/40">{played.length}</span>
+                  <ChevronDown size={16} className={`ml-auto transition-transform ${showHistory ? 'rotate-180' : ''}`} />
+                </button>
+                {showHistory && (
+                  <ul className="mt-1 space-y-0.5 opacity-70">
+                    {played.map(s => (
+                      <li key={s.id}>
+                        <button onClick={() => { onPlay(s.id); onClose(); }}
+                          className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-white/[0.07]">
+                          <Artwork title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl} className="h-10 w-10 shrink-0" rounded="rounded-lg" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm text-white">{s.title}</span>
+                            <span className="block truncate text-xs text-white/50">{s.artist}</span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
-      <div className="min-w-0 flex-1">
-        <p className={`truncate text-sm font-medium ${isCurrent ? 'text-brand-300' : 'text-white'}`}>
-          {song.title}
-        </p>
-        <p className="truncate text-xs text-white/40">{song.artist} · {song.album}</p>
-      </div>
-      <span className="shrink-0 text-xs tabular-nums text-white/25">{formatTime(song.duration)}</span>
-    </button>
+    </div>
   );
 }
 
