@@ -81,6 +81,9 @@ export function usePlayback(): PlaybackContextValue {
   return useContext(PlaybackContext);
 }
 
+// Position updates: 10/s in browsers, 4/s inside the app (fewer re-renders on phones)
+const POS_STEP = hasNativeAudio() ? 0.25 : 0.1;
+
 // ─── Two Audio elements for crossfade ────────────────────────────────────────
 // audioA is the "active" element. audioB is the "next" element that fades in.
 // After a crossfade completes, A and B swap roles.
@@ -731,7 +734,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const tick = () => {
       if (!activeAudio) return;
       const t = activeAudio.currentTime;
-      if (Math.abs(t - lastT) >= 0.1) { lastT = t; setPosition(t); }
+      if (Math.abs(t - lastT) >= POS_STEP) { lastT = t; setPosition(t); }
       tryCrossfade();
       rafRef.current = requestAnimationFrame(tick);
     };
@@ -747,7 +750,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const tick = () => {
       if (!activeAudio) return;
       const t = activeAudio.currentTime;
-      if (Math.abs(t - lastT) >= 0.1) { lastT = t; setPosition(t); }
+      if (Math.abs(t - lastT) >= POS_STEP) { lastT = t; setPosition(t); }
       tryCrossfade();
       rafRef.current = requestAnimationFrame(tick);
     };

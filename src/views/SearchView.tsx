@@ -12,6 +12,13 @@ import { CollectionCard, CollectionShelf } from '../components/CollectionCard';
 import { useNav } from '../nav';
 import { SongMoreButton } from '../components/SongMenu';
 import { Portal } from '../components/Portal';
+import { hasNativeVoice, NativeSpeechRecognition } from '../nativeVoice';
+
+/** Browser speech recognition, or the app's native one inside the Vibify app. */
+function getSpeechCtor(): SpeechRecognitionConstructor | undefined {
+  return window.SpeechRecognition || window.webkitSpeechRecognition
+    || (hasNativeVoice() ? (NativeSpeechRecognition as unknown as SpeechRecognitionConstructor) : undefined);
+}
 
 interface SpeechRecognitionLike {
   continuous: boolean;
@@ -339,7 +346,7 @@ export const SearchView = memo(function SearchView() {
 
   // ── Voice recognition ─────────────────────────────────────────────────────
   useEffect(() => {
-    const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const Ctor = getSpeechCtor();
     if (!Ctor) { setVoiceSupported(false); return; }
     setVoiceSupported(true);
     // Store the constructor so we can create a fresh instance each time
@@ -530,7 +537,7 @@ export const SearchView = memo(function SearchView() {
       return;
     }
 
-    const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const Ctor = getSpeechCtor();
     if (!Ctor) {
       setVoiceError('Voice search is not supported in this browser.');
       return;

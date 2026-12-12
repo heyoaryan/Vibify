@@ -47,6 +47,12 @@ export class NativeAudioController {
   private index = 0;                       // the index we asked for
   private pending: { queue: string[]; index: number } | null = null; // applied at the next song change
   private finishedAt = 0;
+  private endedSentAt = 0;
+  /** After we load/skip, ignore stray track changes until the player reaches our target. */
+  private settleUntil = 0;
+  /** Last known position of the playing item — tells a natural song end from a skip. */
+  private lastTime = 0;
+  private lastDuration = 0;
   private lockScreenActive = false;
   private meta: WebMeta | null = null;
   private subs: Array<{ remove: () => void }> = [];
@@ -64,10 +70,13 @@ export class NativeAudioController {
 
     const statusSub = pl.addListener('playlistStatusUpdate', (s) => {
       if (s.didJustFinish) {
+        // the last song in the native playlist ended
         this.finishedAt = Date.now();
-        this.emit({ kind: 'ended' });
+        this.sendEnded();
         return;
       }
+      this.lastTime = s.currentTime || 0;
+      if (s.duration > 0) this.lastDuration = s.duration;
       this.emit({
         kind: 'status',
         currentTime: s.currentTime || 0,
@@ -77,14 +86,30 @@ export class NativeAudioController {
       });
     });
     const trackSub = pl.addListener('trackChanged', ({ currentIndex, previousIndex }) => {
-      if (currentIndex === this.index) return; // the change we asked for
+      const wasNearEnd = this.lastDuration > 0 && this.lastTime >= this.lastDuration - 2.5;
+      this.lastTime = 0;
+      this.lastDuration = 0;
+      if (currentIndex === this.index) { this.settleUntil = 0; return; } // the change we asked for
+      // stray transitions while clearing / adding / skipping (e.g. to index 0)
+      if (Date.now() < this.settleUntil) return;
       this.index = currentIndex;
-      // A song finishing advances by itself — the website handles that via "ended"
       if (Date.now() - this.finishedAt < 2500) return;
-      // Otherwise it was the lock screen / notification / headphone button
-      this.emit({ kind: 'remote', action: currentIndex > previousIndex ? 'next' : 'previous' });
+      if (wasNearEnd && currentIndex === previousIndex + 1) {
+        // the song finished and the player moved on by itself → let the website apply
+        // its own rules (repeat one, shuffle…) exactly like a normal song end
+        this.sendEnded();
+      } else {
+        // the lock screen / notification / headphone button
+        this.emit({ kind: 'remote', action: currentIndex > previousIndex ? 'next' : 'previous' });
+      }
     });
     this.subs.push(statusSub as unknown as { remove: () => void }, trackSub as unknown as { remove: () => void });
+  }
+
+  private sendEnded() {
+    if (Date.now() - this.endedSentAt < 1500) return; // one "ended" per song
+    this.endedSentAt = Date.now();
+    this.emit({ kind: 'ended' });
   }
 
   /** Replace the whole native playlist (only when the queue really changed). */
@@ -92,6 +117,7 @@ export class NativeAudioController {
     const pl = this.playlist;
     if (!pl) return;
     this.index = index; // set first so the resulting trackChanged is recognised as ours
+    this.settleUntil = Date.now() + 3000;
     pl.clear();
     queue.forEach(uri => pl.add({ uri }));
     this.sources = [...queue];
@@ -107,6 +133,7 @@ export class NativeAudioController {
     this.index = index;
     // Already on it (e.g. the lock screen moved there first): don't restart the song
     if (pl.currentIndex === index) return;
+    this.settleUntil = Date.now() + 3000;
     pl.skipTo(index);
   }
 

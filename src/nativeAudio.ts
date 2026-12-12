@@ -24,7 +24,7 @@ type NativeEvent =
 
 declare global {
   interface Window {
-    VIBIFY_NATIVE?: { audio?: number; platform?: string; version?: string };
+    VIBIFY_NATIVE?: { audio?: number; voice?: number; platform?: string; version?: string };
     __vibifyNativeAudio?: (e: NativeEvent) => void;
   }
 }
@@ -70,8 +70,9 @@ function queueWith(currentSrc: string): string[] {
   const q = _queue.srcs.length ? [..._queue.srcs] : [currentSrc];
   const i = _queue.srcs.length ? _queue.index : 0;
   q[i] = currentSrc;
-  // Songs whose URL isn't known yet: keep the slot (so indexes line up) with the current URL
-  return q.map(u => u || currentSrc);
+  // Songs whose URL isn't known yet: a stable placeholder per slot keeps the
+  // indexes lined up without making the list look "changed" on every song
+  return q.map((u, k) => u || `https://vibify.invalid/pending/${k}`);
 }
 
 /** What to do when next / previous is pressed on the lock screen or notification. */
@@ -226,11 +227,20 @@ export class NativeAudio extends EventTarget {
 }
 
 if (typeof window !== 'undefined') {
+  let lastRemote = 0;
+  let lastEnded = 0;
   window.__vibifyNativeAudio = (e: NativeEvent) => {
     if (e.kind === 'remote') {
+      // one press = one skip, even if the native side reports it twice
+      if (Date.now() - lastRemote < 700) return;
+      lastRemote = Date.now();
       if (e.action === 'next') _remote.next?.();
       else _remote.previous?.();
       return;
+    }
+    if (e.kind === 'ended') {
+      if (Date.now() - lastEnded < 1500) return;
+      lastEnded = Date.now();
     }
     NativeAudio.active?.handleNative(e);
   };
