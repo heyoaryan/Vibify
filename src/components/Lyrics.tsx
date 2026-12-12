@@ -20,41 +20,6 @@ const USER_SCROLL_PAUSE_MS = 4000;
 
 const FONT_FAMILY = '"Sora", "Plus Jakarta Sans", system-ui, sans-serif';
 
-// ─── Karaoke line: words fill in white as the line is sung ───────────────────
-// Word timing isn't in LRC files, so each word gets a share of the line's time
-// proportional to its length. Good enough to feel "live" without being jumpy.
-const ActiveWords = memo(function ActiveWords({ text, progress }: { text: string; progress: number }) {
-  const words = useMemo(() => text.split(/(\s+)/), [text]);
-  const total = useMemo(() => words.reduce((n, w) => n + (w.trim() ? w.length : 0), 0) || 1, [words]);
-
-  let acc = 0;
-  return (
-    <>
-      {words.map((w, i) => {
-        if (!w.trim()) return <span key={i}>{w}</span>;
-        const start = acc / total;
-        acc += w.length;
-        const end = acc / total;
-        const fill = progress <= start ? 0 : progress >= end ? 1 : (progress - start) / (end - start);
-        return (
-          <span
-            key={i}
-            style={{
-              backgroundImage: `linear-gradient(90deg, #fff ${fill * 100}%, rgba(255,255,255,0.42) ${fill * 100}%)`,
-              WebkitBackgroundClip: 'text',
-              backgroundClip: 'text',
-              color: 'transparent',
-              textShadow: fill > 0 ? '0 0 22px rgba(255,255,255,0.25)' : 'none',
-            }}
-          >
-            {w}
-          </span>
-        );
-      })}
-    </>
-  );
-});
-
 // ─── Interlude dots (instrumental breaks) ────────────────────────────────────
 const Interlude = memo(function Interlude({ progress, active }: { progress: number; active: boolean }) {
   return (
@@ -145,12 +110,12 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
     return idx;
   }, [rows, position, synced]);
 
-  // Keep the active line about a third of the way down the panel
+  // Keep the active line near the top of the panel (Apple Music style)
   const scrollToActive = useCallback((smooth = true) => {
     const box = scrollRef.current;
     const el = rowRefs.current[activeIndex];
     if (!box || !el) return;
-    const top = el.offsetTop - box.clientHeight * 0.32;
+    const top = el.offsetTop - box.clientHeight * 0.12;
     box.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' });
   }, [activeIndex]);
 
@@ -186,11 +151,11 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
     <div className="relative flex h-full w-full flex-col">
       {/* Compact song header */}
       {(songTitle || imageUrl) && (
-        <div className="flex shrink-0 items-center gap-3 px-5 pb-2 pt-1 sm:px-10">
-          {imageUrl && <img src={imageUrl} alt="" className="h-11 w-11 rounded-lg object-cover shadow-lg" />}
+        <div className="flex w-full shrink-0 items-center gap-3 px-5 pb-2 pt-1 sm:mx-auto sm:max-w-[47rem] sm:px-10">
+          {imageUrl && <img src={imageUrl} alt="" className="h-12 w-12 rounded-md object-cover shadow-lg ring-1 ring-white/10" />}
           <div className="min-w-0">
-            <p className="truncate font-display text-[15px] font-bold text-white">{songTitle}</p>
-            {artist && <p className="truncate text-xs font-medium text-white/60">{artist}</p>}
+            <p className="truncate text-[15px] font-semibold text-white">{songTitle}</p>
+            {artist && <p className="truncate text-[13px] text-white/60">{artist}</p>}
           </div>
           {!synced && (
             <span className="ml-auto shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/60">
@@ -207,11 +172,11 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
         onTouchMove={onUserScroll}
         className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 sm:px-10"
         style={{
-          WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 9%, #000 82%, transparent 100%)',
-          maskImage: 'linear-gradient(180deg, transparent 0%, #000 9%, #000 82%, transparent 100%)',
+          WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 7%, #000 78%, transparent 100%)',
+          maskImage: 'linear-gradient(180deg, transparent 0%, #000 7%, #000 78%, transparent 100%)',
         }}
       >
-        <div className="mx-auto max-w-3xl pb-[45vh] pt-[18vh]">
+        <div className="mx-auto max-w-2xl pb-[60vh] pt-[8vh]">
           {rows.map((row, i) => {
             const isActive = i === activeIndex;
             const isPast = synced && i < activeIndex;
@@ -227,7 +192,11 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
               );
             }
 
-            const opacity = !synced ? 0.85 : isActive ? 1 : isPast ? 0.32 : 0.5;
+            // Apple Music look: current line crisp white, others soft grey and
+            // increasingly blurred the further they are (sharp while browsing).
+            const dist = activeIndex < 0 ? i + 1 : Math.abs(i - activeIndex);
+            const opacity = !synced ? 0.9 : isActive ? 1 : isPast ? 0.28 : Math.max(0.22, 0.5 - (dist - 1) * 0.06);
+            const blur = !synced || followPaused || isActive ? 0 : Math.min(3, dist <= 1 ? 0.4 : dist * 0.7);
             return (
               <button
                 key={i}
@@ -235,19 +204,21 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
                 type="button"
                 disabled={!synced}
                 onClick={() => { userScrollUntil.current = 0; setFollowPaused(false); onSeek(row.t); }}
-                className="block w-full origin-left rounded-xl py-2 text-left transition-[opacity,transform] duration-500 ease-out enabled:hover:opacity-90 sm:py-3"
+                className="block w-full origin-left rounded-xl py-2.5 text-left transition-[opacity,transform,filter] duration-700 ease-out sm:py-3"
                 style={{
                   fontFamily: FONT_FAMILY,
                   fontWeight: 800,
-                  fontSize: synced ? 'clamp(1.55rem, 3.4vw + 0.5rem, 2.6rem)' : 'clamp(1.15rem, 2vw + 0.6rem, 1.7rem)',
-                  lineHeight: 1.25,
-                  letterSpacing: '-0.02em',
+                  fontSize: 'clamp(1.5rem, 2.2vw + 1rem, 2.25rem)',
+                  lineHeight: 1.22,
+                  letterSpacing: '-0.015em',
                   color: '#fff',
                   opacity,
-                  transform: isActive ? 'scale(1)' : 'scale(0.97)',
+                  filter: blur ? `blur(${blur}px)` : 'none',
+                  transform: isActive ? 'scale(1)' : 'scale(0.98)',
+                  textShadow: isActive ? '0 0 24px rgba(255,255,255,0.18)' : 'none',
                 }}
               >
-                {isActive ? <ActiveWords text={row.text} progress={progress} /> : row.text}
+                {row.text}
               </button>
             );
           })}
