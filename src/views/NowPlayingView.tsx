@@ -343,9 +343,11 @@ function useIsDesktop() {
 const ART_SIZE = 'w-[min(88vw,60vh,560px)]';
 
 const ArtCarousel = memo(function ArtCarousel({
-  queue, index, isPlaying, onPrev, onNext,
+  queue, index, isPlaying, onPrev, onNext, idle,
 }: {
   queue: Song[]; index: number; isPlaying: boolean; onPrev: () => void; onNext: () => void;
+  /** no pointer / touch / key activity for a while → side covers soften */
+  idle: boolean;
 }) {
   const slots: Array<{ offset: number; song: Song }> = [];
   for (let o = -2; o <= 2; o++) {
@@ -357,7 +359,10 @@ const ArtCarousel = memo(function ArtCarousel({
       {slots.map(({ offset, song }) => {
         const center = offset === 0;
         const scale = center ? (isPlaying ? 1 : 0.93) : 0.72;
-        const opacity = center ? 1 : Math.abs(offset) === 1 ? 0.5 : 0;
+        const side = Math.abs(offset) === 1;
+        // Idle: the neighbours blur away (lite devices: fade instead — a moving
+        // blur is too heavy for the Android WebView); any movement brings them back
+        const opacity = center ? 1 : side ? (idle && LITE ? 0.18 : 0.5) : 0;
         return (
           <button
             key={song.id}
@@ -373,9 +378,10 @@ const ArtCarousel = memo(function ArtCarousel({
               pointerEvents: Math.abs(offset) > 1 ? 'none' : undefined,
               // Lite: no animated filter (very slow in the Android WebView) — opacity does the dimming
               transition: LITE
-                ? 'transform 520ms cubic-bezier(0.32,0.72,0,1), opacity 520ms ease'
-                : 'transform 560ms cubic-bezier(0.32,0.72,0,1), opacity 560ms ease, filter 560ms ease',
-              filter: LITE || center ? undefined : 'brightness(0.75) saturate(0.9)',
+                ? `transform 520ms cubic-bezier(0.32,0.72,0,1), opacity ${idle ? 1200 : 520}ms ease`
+                : `transform 560ms cubic-bezier(0.32,0.72,0,1), opacity 560ms ease, filter ${idle ? 1200 : 450}ms ease`,
+              filter: LITE || center ? undefined
+                : idle ? 'blur(14px) brightness(0.6) saturate(0.9)' : 'blur(0px) brightness(0.75) saturate(0.9)',
               willChange: Math.abs(offset) <= 1 ? 'transform, opacity' : undefined,
             }}
           >
@@ -462,6 +468,21 @@ export function NowPlayingView() {
     setTimeout(() => { swipeLocked.current = false; }, 450);
   };
 
+  // After 7 s without pointer / touch / key activity the side covers soften
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const wake = () => {
+      setIdle(false);
+      clearTimeout(timer);
+      timer = setTimeout(() => setIdle(true), 7000);
+    };
+    const events = ['pointermove', 'pointerdown', 'touchstart', 'keydown', 'wheel'] as const;
+    events.forEach(e => window.addEventListener(e, wake, { passive: true }));
+    wake();
+    return () => { clearTimeout(timer); events.forEach(e => window.removeEventListener(e, wake)); };
+  }, []);
+
   // A song without lyrics never switches to the lyrics layout: the art stays put
   const noLyrics = lyricsStatus === 'none';
   const showLyrics = lyricsOpen && !noLyrics;
@@ -472,14 +493,34 @@ export function NowPlayingView() {
   // and the flight starts once the new layout is in place.
   const prevDesktopLyrics = useRef(desktopLyrics);
   const flyFrom = useRef<ReturnType<typeof snapshotArt>>(null);
+  const controlsFrom = useRef<DOMRect | null>(null);
+  const visibleControls = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-np-controls]')].find(el => el.getBoundingClientRect().width > 8) ?? null;
   if (prevDesktopLyrics.current !== desktopLyrics) {
     prevDesktopLyrics.current = desktopLyrics;
     flyFrom.current = snapshotArt(NP_ART);
+    controlsFrom.current = visibleControls()?.getBoundingClientRect() ?? null;
   }
   useLayoutEffect(() => {
     const from = flyFrom.current;
     flyFrom.current = null;
     if (from) flyFromBox(from, NP_ART, 560);
+    // the seek bar + controls glide to their new place too (FLIP: start where
+    // they were, slide/scale into the new spot — transform only)
+    const was = controlsFrom.current;
+    controlsFrom.current = null;
+    const el = visibleControls();
+    if (was && el && typeof el.animate === 'function') {
+      const now = el.getBoundingClientRect();
+      const s = was.width / now.width;
+      el.animate(
+        [
+          { transformOrigin: 'top left', transform: `translate(${was.left - now.left}px, ${was.top - now.top}px) scale(${s})` },
+          { transformOrigin: 'top left', transform: 'none' },
+        ],
+        { duration: 560, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
+      );
+    }
   }, [desktopLyrics]);
 
   const toggleLyrics = () => {
@@ -606,7 +647,7 @@ export function NowPlayingView() {
                   <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.10] via-transparent to-black/20" />
                 </div>
               </div>
-              <div className="mt-10 space-y-3">
+              <div data-np-controls className="mt-10 space-y-3">
                 <SeekBar seek={seek} songDuration={current.duration} />
                 {controlsRow}
               </div>
@@ -652,7 +693,7 @@ export function NowPlayingView() {
         <div className="flex w-full flex-col items-center gap-3 sm:gap-4">
         <div className={`relative w-full transition-opacity duration-300 ease-out
           ${showLyrics ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
-          <ArtCarousel queue={queue} index={index} isPlaying={isPlaying} onPrev={prev} onNext={next} />
+          <ArtCarousel queue={queue} index={index} isPlaying={isPlaying} onPrev={prev} onNext={next} idle={idle} />
         </div>
 
         </div>{/* end swipeable card */}
@@ -663,7 +704,7 @@ export function NowPlayingView() {
         className={`relative z-10 shrink-0 px-4 pt-1 sm:px-8 lg:px-16 ${desktopLyrics ? 'hidden' : ''}`}
         style={{ paddingBottom: 'max(20px, env(safe-area-inset-bottom, 20px))' }}
       >
-        <div className={`mx-auto space-y-2 sm:space-y-3 ${ART_SIZE}`}>
+        <div data-np-controls className={`mx-auto space-y-2 sm:space-y-3 ${ART_SIZE}`}>
           {/* SeekBar subscribes to position internally */}
           <SeekBar seek={seek} songDuration={current.duration} />
           {controlsRow}
