@@ -4,76 +4,55 @@ import { useNav } from '../nav';
 import type { NavSection } from '../types';
 
 const navItems: { id: NavSection; label: string; icon: typeof Home }[] = [
-  { id: 'home',    label: 'Home',    icon: Home },
-  { id: 'search',  label: 'Search',  icon: Search },
-  { id: 'library', label: 'Library', icon: Library },
+  { id: 'home',      label: 'Home',      icon: Home },
+  { id: 'search',    label: 'Search',    icon: Search },
+  { id: 'library',   label: 'Library',   icon: Library },
   { id: 'playlists', label: 'Playlists', icon: ListMusic },
-  { id: 'room',    label: 'Room',    icon: Users },
+  { id: 'room',      label: 'Room',      icon: Users },
 ];
 
+/** Phone / tablet tab bar — clean Material-style: tinted pill behind the active icon. */
 export const BottomNav = memo(function BottomNav() {
   const { view, navigate } = useNav();
 
   const activeSection: NavSection =
     view.name === 'home' || view.name === 'search' || view.name === 'library' || view.name === 'playlists' || view.name === 'room'
       ? view.name
-      : view.name === 'playlist' ? 'playlists' : 'home';
-
-  const activeIndex = navItems.findIndex((item) => item.id === activeSection);
+      : view.name === 'playlist' ? 'playlists'
+      : view.name === 'collection' ? 'search'
+      : 'home';
 
   return (
     <nav
-      className="relative z-40 flex items-center border-t border-white/10 bg-ink-950/85 backdrop-blur-xl lg:hidden"
-      style={{
-        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-        boxShadow: '0 -4px 24px -4px rgba(0,0,0,0.3), 0 8px 32px -8px rgba(0,0,0,0.5), inset 0 1px 0 0 rgba(255,255,255,0.08)',
-      }}
+      aria-label="Main"
+      className="relative z-40 border-t border-white/[0.06] bg-ink-950/95 backdrop-blur-xl lg:hidden"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
-      {/* Glassmorphism glow overlay */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-white/[0.02] to-transparent" />
-      
-      {/* Active indicator with enhanced glassmorphism */}
-      <div
-        className="pointer-events-none absolute top-1/2 h-10 rounded-2xl border border-white/10 bg-white/[0.12] backdrop-blur-xl shadow-lg transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
-        style={{
-          left: `calc(${activeIndex * 20}% + 6px)`,
-          width: `calc(20% - 12px)`,
-          transform: 'translateY(-50%)',
-          boxShadow: '0 4px 16px -2px rgba(59, 130, 246, 0.15), inset 0 1px 0 0 rgba(255,255,255,0.15)',
-        }}
-      />
-      
-      {navItems.map(({ id, label, icon: Icon }) => {
-        const active = activeSection === id;
-        return (
-          <button
-            key={id}
-            onClick={() => navigate({ name: id })}
-            aria-label={label}
-            aria-current={active ? 'page' : undefined}
-            className="relative z-10 flex flex-1 flex-col items-center justify-center gap-1 py-2.5 text-xs font-medium transition-all duration-500 min-h-[44px] sm:py-3"
-            style={{ 
-              color: active ? '#eef3f5' : '#9ca3af',
-              transform: active ? 'translateY(-1px)' : 'translateY(0)',
-            }}
-          >
-            <span className="relative flex items-center justify-center">
-              <Icon
-                size={22}
-                strokeWidth={active ? 2.5 : 2}
-                className="transition-all duration-500 ease-out"
-                style={{ 
-                  transform: active ? 'scale(1.15)' : 'scale(1)',
-                }}
-              />
-              {active && (
-                <span className="absolute -bottom-2 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-brand-400 shadow-[0_0_8px_rgba(59,130,246,0.8)] transition-all duration-500 " />
-              )}
-            </span>
-            <span className="text-[10px] sm:text-xs font-semibold transition-all duration-500">{label}</span>
-          </button>
-        );
-      })}
+      <div className="mx-auto flex max-w-xl items-stretch">
+        {navItems.map(({ id, label, icon: Icon }) => {
+          const active = activeSection === id;
+          return (
+            <button
+              key={id}
+              onClick={() => navigate({ name: id })}
+              aria-label={label}
+              aria-current={active ? 'page' : undefined}
+              className="flex min-h-[56px] flex-1 flex-col items-center justify-center gap-1 pb-1.5 pt-2 active:opacity-70"
+            >
+              <span
+                className={`grid h-8 w-14 place-items-center rounded-full transition-colors duration-300 ${
+                  active ? 'bg-brand-400/15 text-brand-300' : 'text-ink-400'
+                }`}
+              >
+                <Icon size={21} strokeWidth={active ? 2.4 : 1.9} />
+              </span>
+              <span className={`text-[10.5px] font-semibold leading-none transition-colors duration-300 ${active ? 'text-ink-50' : 'text-ink-400'}`}>
+                {label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </nav>
   );
 });

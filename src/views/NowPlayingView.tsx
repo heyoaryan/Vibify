@@ -762,15 +762,15 @@ export function NowPlayingView() {
         <button
           onClick={closeOverlay}
           aria-label="Close"
-          className="grid h-11 w-11 place-items-center rounded-full bg-white/10 text-white
+          className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white sm:h-11 sm:w-11
             backdrop-blur transition-transform hover:scale-105 active:scale-95"
         >
           <ChevronDown size={20} />
         </button>
 
          <div className="min-w-0 flex-1 px-2 text-center">
-           <p className="text-[10px] font-semibold uppercase tracking-wider text-white/50 sm:text-[11px]">
-             {current.album ? 'Playing from album' : 'Now playing'}
+           <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-white/50 sm:text-[11px]">
+             {current.album ? <><span className="hidden min-[380px]:inline">Playing from </span>album</> : 'Now playing'}
            </p>
            <p className="line-clamp-1 text-xs font-semibold leading-tight text-white sm:text-sm">{current.album || current.artist}</p>
          </div>
@@ -780,7 +780,7 @@ export function NowPlayingView() {
             onClick={() => setLyricsOpen(v => !v)}
             aria-label="Lyrics"
             aria-pressed={lyricsOpen}
-            className={`grid h-11 w-11 place-items-center rounded-full backdrop-blur
+            className={`grid h-10 w-10 place-items-center rounded-full backdrop-blur sm:h-11 sm:w-11
               transition-all hover:scale-105 active:scale-95
               ${lyricsOpen ? 'bg-brand-400/30 text-brand-300' : 'bg-white/10 text-white'}`}
           >
@@ -789,7 +789,7 @@ export function NowPlayingView() {
           <button
             onClick={() => setQueueOpen(true)}
             aria-label="Queue"
-            className="grid h-11 w-11 place-items-center rounded-full bg-white/10 text-white
+            className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white sm:h-11 sm:w-11
               backdrop-blur transition-all hover:scale-105 active:scale-95"
           >
             <ListMusic size={16} />
@@ -797,7 +797,7 @@ export function NowPlayingView() {
           <button
             onClick={() => setActionSheetOpen(true)}
             aria-label="More options"
-            className="grid h-11 w-11 place-items-center rounded-full bg-white/10 text-white
+            className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white sm:h-11 sm:w-11
               backdrop-blur transition-transform hover:scale-105 active:scale-95"
           >
             <MoreHorizontal size={20} />

@@ -15,8 +15,8 @@ const MiniProgress = memo(function MiniProgress({ fallback }: { fallback: number
   const { position, duration } = usePlayback();
   const d = duration || fallback || 1;
   return (
-    <div className="absolute inset-x-3 top-0 h-[2px] overflow-hidden rounded-full bg-white/10 lg:hidden">
-      <div className="h-full rounded-full bg-brand-400" style={{ width: `${Math.min(100, (position / d) * 100)}%` }} />
+    <div className="absolute inset-x-0 bottom-0 h-[2px] bg-white/10 lg:hidden">
+      <div className="h-full rounded-r-full bg-white" style={{ width: `${Math.min(100, (position / d) * 100)}%` }} />
     </div>
   );
 });
@@ -54,14 +54,14 @@ export const PlayerBar = memo(function PlayerBar() {
   return (
     <div className="relative z-30 px-2 pb-1 sm:px-3 sm:pb-2 lg:flex lg:justify-center lg:px-6 lg:pb-4">
       <div
-        className="glass-strong relative flex w-full items-center gap-2 overflow-hidden rounded-xl px-2 py-1.5
-          sm:gap-3 sm:rounded-2xl sm:px-3 sm:py-2
+        className="glass-strong relative flex w-full items-center gap-2 overflow-hidden rounded-2xl py-1.5 pl-1.5 pr-2
+          sm:gap-3 sm:px-3 sm:py-2
           lg:max-w-[920px] lg:gap-5 lg:rounded-[22px] lg:px-4 lg:py-2.5 lg:shadow-[0_18px_50px_-12px_rgba(0,0,0,0.75)] lg:ring-1 lg:ring-white/10"
       >
         {/* Artwork-tinted glow behind the card */}
         {current.imageUrl && (
           <img src={imgSize(current.imageUrl, 50)} alt="" aria-hidden
-            className="pointer-events-none absolute -left-10 top-1/2 h-40 w-40 -translate-y-1/2 scale-150 object-cover opacity-25 blur-3xl" />
+            className="pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-45 blur-2xl lg:-left-10 lg:top-1/2 lg:h-40 lg:w-40 lg:-translate-y-1/2 lg:opacity-25 lg:blur-3xl" />
         )}
         <MiniProgress fallback={current.duration} />
 
@@ -86,6 +86,12 @@ export const PlayerBar = memo(function PlayerBar() {
           </button>
         </div>
 
+        {/* Like (phones + tablets; desktop has it on the right) */}
+        <button onClick={() => toggleLike(current)} aria-label={songLiked ? 'Unlike' : 'Like'}
+          className={`relative grid h-10 w-10 shrink-0 place-items-center rounded-full transition-colors lg:hidden ${songLiked ? 'text-accent-400' : 'text-ink-200 hover:text-ink-50'}`}>
+          <Heart size={20} className={songLiked ? 'fill-accent-400' : ''} />
+        </button>
+
         {/* Center: controls (+ seek row on desktop) */}
         <div className="relative flex shrink-0 flex-col items-center lg:min-w-0 lg:flex-1 lg:gap-1">
           <div className="flex items-center gap-0 sm:gap-1 lg:gap-3">
@@ -94,11 +100,11 @@ export const PlayerBar = memo(function PlayerBar() {
               <Shuffle size={16} />
             </button>
             <button onClick={prev} aria-label="Previous"
-              className="grid h-11 w-11 place-items-center rounded-full text-ink-100 transition hover:text-ink-50 active:scale-95 lg:h-9 lg:w-9">
+              className="hidden h-11 w-11 place-items-center sm:grid rounded-full text-ink-100 transition hover:text-ink-50 active:scale-95 lg:h-9 lg:w-9">
               <SkipBack size={19} className="fill-current" />
             </button>
             <button onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="grid h-11 w-11 place-items-center rounded-full bg-ink-50 text-ink-950 shadow-lg transition-transform hover:scale-105 active:scale-95 sm:h-10 sm:w-10">
+              className="grid h-10 w-10 place-items-center rounded-full bg-ink-50 text-ink-950 shadow-lg transition-transform hover:scale-105 active:scale-95">
               {isPlaying ? <Pause size={18} className="fill-ink-950" /> : <Play size={18} className="translate-x-[1px] fill-ink-950" />}
             </button>
             <button onClick={next} aria-label="Next"
@@ -132,11 +138,6 @@ export const PlayerBar = memo(function PlayerBar() {
           <VolumeSlider value={muted ? 0 : volume} onChange={setVolume} />
         </div>
 
-        {/* Like (tablet only) */}
-        <button onClick={() => toggleLike(current)} aria-label={songLiked ? 'Unlike' : 'Like'}
-          className={`relative hidden shrink-0 rounded-full p-2 transition-colors md:block lg:hidden ${songLiked ? 'text-accent-400' : 'text-ink-300 hover:text-ink-50'}`}>
-          <Heart size={16} className={songLiked ? 'fill-accent-400' : ''} />
-        </button>
       </div>
     </div>
   );

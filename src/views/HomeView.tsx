@@ -166,15 +166,19 @@ export const HomeView = memo(function HomeView() {
 
       // Then quietly swap compilation copies ("World Music 2026"…) for the
       // songs' original releases so every card shows the song's own artwork.
-      Promise.all([
-        resolveOriginals(picks, 6),
-        resolveOriginals(trendingF, 10),
-        resolveOriginals(releasesF, 8),
-        resolveOriginals(forYouF, 8),
-      ]).then(([p, t, r, f]) => {
-        setQuickPicks(p); setTrending(t); setReleases(r); setForYou(f);
-        if (_homeCache) _homeCache = { ..._homeCache, quickPicks: p, trending: t, releases: r, forYou: f };
+      // Quick picks first (most visible); the rest once the page has settled,
+      // and only for a handful of songs, to keep requests low on phones.
+      resolveOriginals(picks, 6).then(p => {
+        setQuickPicks(p);
+        if (_homeCache) _homeCache = { ..._homeCache, quickPicks: p };
       }).catch(() => {});
+      setTimeout(() => {
+        Promise.all([resolveOriginals(trendingF, 6), resolveOriginals(releasesF, 4)])
+          .then(([t, r]) => {
+            setTrending(t); setReleases(r);
+            if (_homeCache) _homeCache = { ..._homeCache, trending: t, releases: r };
+          }).catch(() => {});
+      }, 2500);
     }).catch((err) => {
       console.error('HomeView fetch error:', err);
       setLoading(false);
@@ -343,7 +347,7 @@ export const HomeView = memo(function HomeView() {
             <Wand2 size={16} className="text-brand-400" />
             <h2 className="font-display text-lg font-bold text-ink-50 sm:text-xl">For you</h2>
           </div>
-          <div className="no-scrollbar -mx-3 grid snap-x snap-mandatory auto-cols-[86%] grid-flow-col grid-rows-4 gap-x-3 gap-y-1 overflow-x-auto px-3 pb-2 sm:-mx-5 sm:auto-cols-[46%] sm:px-5 lg:-mx-8 lg:auto-cols-[31%] lg:px-8">
+          <div className="no-scrollbar -mx-3 grid snap-x snap-mandatory scroll-px-3 sm:scroll-px-5 lg:scroll-px-8 auto-cols-[86%] grid-flow-col grid-rows-4 gap-x-3 gap-y-1 overflow-x-auto px-3 pb-2 sm:-mx-5 sm:auto-cols-[46%] sm:px-5 lg:-mx-8 lg:auto-cols-[31%] lg:px-8">
             {forYou.map((s) => (
               <div key={s.id} className="flex snap-start items-center gap-2">
                 <div className="min-w-0 flex-1">
@@ -366,7 +370,7 @@ export const HomeView = memo(function HomeView() {
         {loading ? (
           <div className="space-y-1">{Array.from({ length: 4 }).map((_, i) => <SkeletonRow key={i} />)}</div>
         ) : (
-          <div className="no-scrollbar -mx-3 grid snap-x snap-mandatory auto-cols-[86%] grid-flow-col grid-rows-4 gap-x-3 gap-y-1 overflow-x-auto px-3 pb-2 sm:-mx-5 sm:auto-cols-[46%] sm:px-5 lg:-mx-8 lg:auto-cols-[31%] lg:px-8">
+          <div className="no-scrollbar -mx-3 grid snap-x snap-mandatory scroll-px-3 sm:scroll-px-5 lg:scroll-px-8 auto-cols-[86%] grid-flow-col grid-rows-4 gap-x-3 gap-y-1 overflow-x-auto px-3 pb-2 sm:-mx-5 sm:auto-cols-[46%] sm:px-5 lg:-mx-8 lg:auto-cols-[31%] lg:px-8">
               {trending.map((s, i) => (
                 <div key={s.id} className="flex snap-start items-center gap-2">
                     <span className="w-5 shrink-0 text-center font-display text-base font-bold tabular-nums text-ink-400">{i + 1}</span>
