@@ -1,4 +1,5 @@
 import React from 'react';
+import { Portal } from './Portal';
 
 export function NoticeModal({
   open,
@@ -15,15 +16,16 @@ export function NoticeModal({
 }) {
   if (!open) return null;
   return (
+    <Portal>
     <div
       onClick={onClose}
-      className="fixed inset-0 z-60 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+      className="fixed inset-0 z-[96] flex items-center justify-center bg-black/60 backdrop-blur-sm animate-fade-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        className="w-[92%] max-w-md rounded-2xl border border-white/10 bg-white/[0.04] p-6 shadow-2xl backdrop-blur-xl"
+        className="w-[92%] max-w-md rounded-3xl border border-white/10 bg-ink-900/95 p-6 shadow-2xl backdrop-blur-xl animate-sheet-in"
       >
         {title && <h3 className="mb-2 text-lg font-semibold text-ink-50">{title}</h3>}
         <div className="mb-4 text-sm text-ink-300">{children}</div>
@@ -39,6 +41,7 @@ export function NoticeModal({
         )}
       </div>
     </div>
+    </Portal>
   );
 }
 

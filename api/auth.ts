@@ -6,6 +6,7 @@
  *   GET  ?action=me                                  → { user, token? }  (token re-issued when old)
  *   POST {action:'update-profile', name}             → { user }
  *   POST {action:'logout-all'}                       → signs out every device
+ *   POST {action:'delete-account', confirm:'DELETE'} → deletes the account and all its data
  *   GET  ?action=google&redirect=<url>               → 302 to Google
  *   GET  /api/auth/google/callback (rewritten here)  → 302 to <redirect>#vibify_token=…
  *
@@ -207,6 +208,21 @@ export default handle(async (req, res) => {
     case 'logout-all': {
       const user = await requireUser(req);
       await rows`update users set token_version = token_version + 1 where id = ${user.id}`;
+      res.status(200).json({ ok: true });
+      return;
+    }
+
+    case 'delete-account': {
+      const user = await requireUser(req);
+      if (b.confirm !== 'DELETE') throw new HttpError(400, 'Confirmation required');
+      // liked songs, history, listening time and playlists go with it (on delete cascade);
+      // leave any rooms the user is in
+      await rows`
+        update rooms set members = coalesce((select jsonb_agg(m) from jsonb_array_elements(members) m where m->>'id' <> ${user.id}), '[]'::jsonb),
+                         version = version + 1
+        where members @> ${JSON.stringify([{ id: user.id }])}::jsonb`;
+      await rows`delete from rooms where jsonb_array_length(members) = 0`;
+      await rows`delete from users where id = ${user.id}`;
       res.status(200).json({ ok: true });
       return;
     }

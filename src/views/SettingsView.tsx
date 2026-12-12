@@ -1,9 +1,9 @@
 import {
   Bell, ChevronRight, FileText, Gauge, Headphones, History, Lock, LogOut, Music, Repeat2, Shield,
-  Sparkles, Trash2, Wifi, Zap, MonitorSmartphone,
+  Sparkles, Trash2, Wifi, Zap, MonitorSmartphone, UserX, Loader2,
 } from 'lucide-react';
 import { memo, useState } from 'react';
-import { signOut, signOutEverywhere, useCurrentUser } from '../auth';
+import { deleteAccount, signOut, signOutEverywhere, useCurrentUser } from '../auth';
 import { useNav } from '../nav';
 import { clearSearchCache } from '../searchCache';
 import { clearLyricsCache } from '../lyricsApi';
@@ -101,6 +101,10 @@ export const SettingsView = memo(function SettingsView() {
   const [notifModal, setNotifModal] = useState(false);
   const [legal, setLegal] = useState<'terms' | 'privacy' | null>(null);
   const [confirm, setConfirm] = useState<'signout' | 'everywhere' | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteText, setDeleteText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   // Notifications require browser permission
   const handleNotifications = async (enabled: boolean) => {
@@ -211,6 +215,15 @@ export const SettingsView = memo(function SettingsView() {
             <p className="flex-1 text-sm font-semibold text-red-300">Sign out</p>
           </div>
         </button>
+        <button onClick={() => { setDeleteText(''); setDeleteError(''); setDeleteOpen(true); }} className="w-full text-left transition hover:bg-red-500/[0.05]">
+          <div className="flex items-center gap-4 px-4 py-3.5">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-red-500/15 text-red-300"><UserX size={17} /></div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-red-300">Delete account</p>
+              <p className="mt-0.5 text-xs text-ink-400">Permanently remove your account and all its data</p>
+            </div>
+          </div>
+        </button>
       </SectionCard>
 
       {/* ── Privacy & legal ── */}
@@ -271,6 +284,38 @@ export const SettingsView = memo(function SettingsView() {
             </button>
           </div>
         </div>
+      </NoticeModal>
+
+      {/* Delete account */}
+      <NoticeModal open={deleteOpen} onClose={() => !deleting && setDeleteOpen(false)} title="Delete your account?" hideClose>
+        <form className="space-y-4" onSubmit={async (e) => {
+          e.preventDefault();
+          if (deleteText !== 'DELETE') return;
+          setDeleting(true); setDeleteError('');
+          const { error } = await deleteAccount();
+          setDeleting(false);
+          if (error) setDeleteError(error); else setDeleteOpen(false);
+        }}>
+          <p className="text-sm text-ink-300">
+            This permanently deletes your account, liked songs, playlists, history and listening time. It can't be undone.
+          </p>
+          <label className="block text-xs font-medium text-ink-400">
+            Type <span className="font-mono font-bold text-ink-100">DELETE</span> to confirm
+            <input value={deleteText} onChange={(e) => setDeleteText(e.target.value)} autoCapitalize="characters" autoComplete="off"
+              className="mt-1.5 h-11 w-full rounded-xl border border-white/10 bg-white/[0.05] px-3 font-mono text-sm text-ink-50 outline-none focus:border-red-400/60" />
+          </label>
+          {deleteError && <p className="text-xs text-red-300">{deleteError}</p>}
+          <div className="flex gap-2">
+            <button type="submit" disabled={deleteText !== 'DELETE' || deleting}
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-red-500 px-4 py-2.5 text-sm font-semibold text-white transition disabled:opacity-40">
+              {deleting && <Loader2 size={15} className="animate-spin" />} Delete forever
+            </button>
+            <button type="button" onClick={() => setDeleteOpen(false)} disabled={deleting}
+              className="flex-1 rounded-xl bg-white/[0.07] px-4 py-2.5 text-sm font-semibold text-ink-200 transition hover:bg-white/[0.1]">
+              Cancel
+            </button>
+          </div>
+        </form>
       </NoticeModal>
 
       {/* Notification permission denied */}

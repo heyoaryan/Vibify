@@ -228,6 +228,17 @@ export async function signOut(): Promise<void> {
   applyUser(null);
 }
 
+/** Permanently delete this account and everything stored with it. */
+export async function deleteAccount(): Promise<{ error: string | null }> {
+  try {
+    await api('auth', { body: { action: 'delete-account', confirm: 'DELETE' } });
+    applyUser(null);
+    return { error: null };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Could not delete the account' };
+  }
+}
+
 /** Invalidate every session of this account (all devices), then sign out here. */
 export async function signOutEverywhere(): Promise<{ error: string | null }> {
   try {

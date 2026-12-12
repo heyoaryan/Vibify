@@ -5,12 +5,13 @@ import { usePlayer } from '../player';
 import type { Song } from '../types';
 import { Artwork } from '../components/Artwork';
 import { formatTime } from '../lib';
-import { searchSongs, getArtistSongs, searchSongsPage, searchCollections, dedupeSongs, type Collection } from '../saavn';
+import { searchSongs, getArtistSongs, searchSongsPage, searchCollections, dedupeSongs, getTrending, type Collection } from '../saavn';
 import { getCachedSearch, setCachedSearch } from '../searchCache';
 import { getLikedSongs } from '../likes';
 import { CollectionCard, CollectionShelf } from '../components/CollectionCard';
 import { useNav } from '../nav';
 import { SongMoreButton } from '../components/SongMenu';
+import { Portal } from '../components/Portal';
 
 interface SpeechRecognitionLike {
   continuous: boolean;
@@ -83,6 +84,8 @@ const GENRES = [
   { label: 'Rock',         query: 'rock songs linkin park',       hue: 120, icon: '🎸' },
   { label: 'Arijit Singh', query: 'arijit singh',                 hue: 210, icon: '🎙️' },
   { label: 'Taylor Swift', query: 'taylor swift',                 hue: 130, icon: '🌟' },
+  { label: 'Devotional',   query: 'bhakti devotional songs',      hue: 25,  icon: '🪔' },
+  { label: 'Indie',        query: 'indie hindi songs',            hue: 190, icon: '🎧' },
 ];
 
 // ─── Module-level search cache ────────────────────────────────────────────────
@@ -98,6 +101,11 @@ function searchableSongs() {
 
 // Remember the last search so coming back from an album/artist restores it
 let _lastQuery = '';
+let _trendLang = 'hindi';
+const TREND_LANGS = [
+  ['hindi', 'Hindi'], ['punjabi', 'Punjabi'], ['english', 'English'], ['tamil', 'Tamil'],
+  ['telugu', 'Telugu'], ['bhojpuri', 'Bhojpuri'], ['haryanvi', 'Haryanvi'],
+] as const;
 const PAGE_SIZE = 30;
 
 // ─── Skeleton rows ────────────────────────────────────────────────────────────
@@ -225,8 +233,11 @@ export const SearchView = memo(function SearchView() {
   const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0, width: 0 });
 
   // Browse all
-  const [browseAll, setBrowseAll] = useState<Song[]>(() => _searchCache.get('__browse__') ?? []);
-  const [browseLoading, setBrowseLoading] = useState(_searchCache.get('__browse__') == null);
+  const [trendLang, setTrendLang] = useState(_trendLang);
+  const [showAllTrending, setShowAllTrending] = useState(false);
+  const [browseAll, setBrowseAll] = useState<Song[]>(() => _searchCache.get(`__trend__${_trendLang}`) ?? []);
+  const [browseLoading, setBrowseLoading] = useState(_searchCache.get(`__trend__${_trendLang}`) == null);
+  useEffect(() => { _trendLang = trendLang; setShowAllTrending(false); }, [trendLang]);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<(() => void) | null>(null);
@@ -276,23 +287,23 @@ export const SearchView = memo(function SearchView() {
       .slice(0, limit);
   }, []);
 
-  // ── Browse all — fetch once on first mount ────────────────────────────────
+  // ── Trending now — JioSaavn's live chart per language ─────────────────────
   useEffect(() => {
-    if (_searchCache.has('__browse__')) return;
+    const key = `__trend__${trendLang}`;
+    const hit = _searchCache.get(key);
+    if (hit) { setBrowseAll(hit); setBrowseLoading(false); return; }
+    let alive = true;
     setBrowseLoading(true);
-    Promise.all([
-      searchSongs(`trending hindi songs ${new Date().getFullYear()}`, 8),
-      searchSongs(`trending english songs ${new Date().getFullYear()}`, 8),
-      searchSongs('kpop bts blackpink', 6),
-    ])
-      .then(([hindi, english, kpop]) => {
-        const deduped = deduplicateSongs([...hindi, ...english, ...kpop]);
-        _searchCache.set('__browse__', deduped);
-        setBrowseAll(deduped);
+    getTrending(trendLang)
+      .then(list => {
+        const songs = deduplicateSongs(list);
+        _searchCache.set(key, songs);
+        if (alive) setBrowseAll(songs);
       })
-      .catch(() => {})
-      .finally(() => setBrowseLoading(false));
-  }, []);
+      .catch(() => { if (alive) setBrowseAll([]); })
+      .finally(() => { if (alive) setBrowseLoading(false); });
+    return () => { alive = false; };
+  }, [trendLang]);
 
   // ── "Go to artist" event ──────────────────────────────────────────────────
   useEffect(() => {
@@ -611,15 +622,7 @@ export const SearchView = memo(function SearchView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [results, current?.id, isPlaying]);
 
-  const browseRows = useMemo(() =>
-    browseAll.map((s, i) => (
-      <SongRow key={s.id} song={s} index={i}
-        isCurrent={current?.id === s.id}
-        isPlaying={isPlaying && current?.id === s.id}
-        onPlay={() => { if (current?.id === s.id) togglePlay(); else playSongs(browseAll, s.id); }} />
-    )),
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  [browseAll, current?.id, isPlaying]);
+
 
   const showResults  = searched && !loading && results.length > 0;
   const showEmpty    = searched && !loading && results.length === 0;
@@ -721,6 +724,7 @@ export const SearchView = memo(function SearchView() {
 
       {/* ── Voice listening modal ── */}
       {voiceListening && (
+        <Portal>
         <div onClick={toggleVoiceSearch}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
           <div onClick={e => e.stopPropagation()}
@@ -748,6 +752,7 @@ export const SearchView = memo(function SearchView() {
             </button>
           </div>
         </div>
+        </Portal>
       )}
 
       {/* ── Browse (no query) ── */}
@@ -778,7 +783,7 @@ export const SearchView = memo(function SearchView() {
 
           <section>
             <h2 className="mb-3 font-display text-base font-bold text-ink-50 sm:text-lg">Browse all</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {GENRES.map(g => (
                 <button key={g.label} onClick={() => playGenre(g)}
                   className="group relative h-24 overflow-hidden rounded-2xl p-3.5 text-left shadow-card transition-transform duration-200 hover:scale-[1.02] active:scale-[0.98] sm:h-28 sm:p-4"
@@ -791,15 +796,74 @@ export const SearchView = memo(function SearchView() {
           </section>
 
           <section>
-            <h2 className="mb-3 font-display text-base font-bold text-ink-50 sm:text-lg">Trending right now</h2>
+            <div className="mb-3 flex items-end justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">Trending now</h2>
+                <p className="text-xs text-ink-400">Top songs on JioSaavn today</p>
+              </div>
+              {browseAll.length > 0 && (
+                <button onClick={() => playSongs(browseAll, browseAll[0].id)}
+                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-brand-400 px-4 py-2 text-sm font-bold text-ink-950 shadow-glow transition hover:scale-105 active:scale-95">
+                  <Play size={14} className="translate-x-[1px] fill-ink-950" /> Play all
+                </button>
+              )}
+            </div>
+            <div className="no-scrollbar -mx-3 mb-3 flex gap-2 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+              {TREND_LANGS.map(([id, label]) => (
+                <button key={id} onClick={() => setTrendLang(id)}
+                  className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition active:scale-95 ${
+                    trendLang === id ? 'bg-ink-50 text-ink-950' : 'bg-white/[0.07] text-ink-200 hover:bg-white/[0.12]'}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
             {browseLoading ? (
               <SkeletonRows count={8} />
             ) : browseAll.length > 0 ? (
-              <div className="space-y-1">{browseRows}</div>
+              <>
+                <ol className="grid grid-cols-1 gap-x-6 gap-y-0.5 lg:grid-cols-2">
+                  {(showAllTrending ? browseAll : browseAll.slice(0, 10)).map((s, i) => {
+                    const isCur = current?.id === s.id;
+                    return (
+                      <li key={s.id} className="min-w-0">
+                        <div role="button" tabIndex={0}
+                          onClick={() => (isCur ? togglePlay() : playSongs(browseAll, s.id))}
+                          onKeyDown={(e) => { if (e.key === 'Enter') playSongs(browseAll, s.id); }}
+                          className={`group flex cursor-pointer items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-white/[0.05] ${isCur ? 'bg-brand-500/10' : ''}`}>
+                          <span className={`w-7 shrink-0 text-center font-display text-lg font-bold tabular-nums ${
+                            i < 3 ? 'text-brand-300' : 'text-ink-500'}`}>{i + 1}</span>
+                          <div className="relative shrink-0">
+                            <Artwork title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl} className="h-12 w-12" rounded="rounded-lg" />
+                            <div className={`absolute inset-0 grid place-items-center rounded-lg bg-black/45 transition-opacity ${isCur && isPlaying ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>
+                              {isCur && isPlaying
+                                ? <span className="flex h-4 items-end gap-[2px]">{[0.6, 1, 0.4].map((h, j) => <span key={j} className="w-[2px] animate-bar-rise rounded-full bg-white" style={{ height: `${h * 100}%`, animationDelay: `${j * 0.15}s` }} />)}</span>
+                                : <Play size={16} className="fill-white text-white" />}
+                            </div>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className={`truncate text-sm font-semibold ${isCur ? 'text-brand-400' : 'text-ink-50'}`}>{s.title}</p>
+                            <p className="truncate text-xs text-ink-400">{s.artist}</p>
+                          </div>
+                          <span className="hidden text-xs tabular-nums text-ink-500 sm:block">{formatTime(s.duration)}</span>
+                          <SongMoreButton song={s} />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+                {browseAll.length > 10 && (
+                  <div className="mt-3 flex justify-center">
+                    <button onClick={() => setShowAllTrending(v => !v)}
+                      className="rounded-full border border-white/10 bg-white/[0.04] px-5 py-2 text-sm font-semibold text-ink-100 transition hover:bg-white/[0.08]">
+                      {showAllTrending ? 'Show less' : `Show all ${browseAll.length}`}
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="flex flex-col items-center justify-center py-10 text-center">
                 <Music2 size={26} className="mb-2 text-ink-600" />
-                <p className="text-sm text-ink-500">Couldn't load songs right now.</p>
+                <p className="text-sm text-ink-500">Couldn't load the chart right now.</p>
               </div>
             )}
           </section>

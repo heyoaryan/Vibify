@@ -10,6 +10,7 @@ import { searchSongs, dedupeSongs } from '../saavn';
 import { Artwork } from '../components/Artwork';
 import { formatTime, imgSize } from '../lib';
 import { toast } from '../toast';
+import { Portal } from '../components/Portal';
 import type { Song } from '../types';
 
 const SIZES = [2, 4, 6, 8, 12];
@@ -87,6 +88,7 @@ function AddSongsSheet({ queueIds, onPlayNow, onAdd, onClose }: {
   }, [onClose]);
 
   return (
+    <Portal>
     <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Add songs">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={onClose} />
       <div className="relative z-10 flex h-[85dvh] w-full flex-col overflow-hidden rounded-t-[26px] border border-white/10 bg-ink-900/95 shadow-2xl backdrop-blur-2xl animate-sheet-up sm:h-[75dvh] sm:max-w-lg sm:rounded-3xl sm:animate-sheet-in">
@@ -134,6 +136,7 @@ function AddSongsSheet({ queueIds, onPlayNow, onAdd, onClose }: {
         </div>
       </div>
     </div>
+    </Portal>
   );
 }
 
