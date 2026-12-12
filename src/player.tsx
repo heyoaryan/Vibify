@@ -17,6 +17,7 @@ import { recordPlay, addListenSeconds, flushListenSeconds } from './history';
 import { getAutoplaySongs } from './recommendations';
 import { getJamendoTrackUrl, isJamendoId } from './jamendo';
 import { getSongDetails } from './saavn';
+import { NativeAudio, hasNativeAudio, onNativeRemote, setNativeMetadata, setNativeNeighbours } from './nativeAudio';
 
 // ─── Context is split into two parts ─────────────────────────────────────────
 // 1. PlayerContext  — stable state that changes only on song/control changes
@@ -94,6 +95,9 @@ export function usePlayback(): PlaybackContextValue {
 // Jamendo does send CORS headers, so the enhanced pair is safe for Jamendo.
 // We pick the right pair based on the current song's provider at load time.
 function makeAudio(withCors = false) {
+  // Inside the Vibify app, play through the native player (lock screen,
+  // notification controls, reliable background playback)
+  if (hasNativeAudio()) return new NativeAudio() as unknown as HTMLAudioElement;
   if (typeof Audio === 'undefined') return null;
   const el = new Audio();
   el.preload = 'auto';
@@ -123,6 +127,7 @@ let bassFilter: BiquadFilterNode | null = null;
 let compressor: DynamicsCompressorNode | null = null;
 
 function ensureAudioContext() {
+  if (hasNativeAudio()) return; // native player: no Web Audio graph
   if (!audioCtx && typeof AudioContext !== 'undefined' && getSettings().audioEnhancement) {
     try {
       audioCtx = new AudioContext();
@@ -222,6 +227,7 @@ function downgradeQuality(src: string): string | null {
  * have an active user gesture. This is mandatory on iOS and Chrome ≥ 70.
  */
 function unlockAudioOnFirstGesture() {
+  if (hasNativeAudio()) return; // the native player needs no gesture unlock
   let unlocked = false;
 
   const unlock = () => {
@@ -254,6 +260,9 @@ unlockAudioOnFirstGesture();
 // Sets the browser's "Now Playing" metadata — shown on lockscreen, notification
 // shade, headset controls, and browser media overlay on all platforms.
 function updateMediaSession(song: Song | null) {
+  if (hasNativeAudio()) {
+    setNativeMetadata(song ? { title: song.title, artist: song.artist, album: song.album || 'Vibify', artworkUrl: song.imageUrl } : null);
+  }
   if (!('mediaSession' in navigator)) return;
   if (!song) {
     navigator.mediaSession.metadata = null;
@@ -345,6 +354,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [hasStarted, setHasStarted] = useState(false);
 
   const current = queue[index] ?? null;
+
+  // Native app: give the lock screen the neighbouring tracks (enables its
+  // next / previous buttons). Declared before the loading effect on purpose.
+  useEffect(() => {
+    if (!hasNativeAudio()) return;
+    setNativeNeighbours(queue[index - 1]?.src || undefined, queue[index + 1]?.src || undefined);
+  }, [queue, index]);
 
   // Keep refs for use in callbacks without stale closures
   const currentRef = useRef(current);
@@ -536,6 +552,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   durationRef.current = duration;
 
   const tryCrossfade = useCallback(() => {
+    if (hasNativeAudio()) return; // single native player, no crossfade
     const { crossfadeSecs } = getSettings();
     if (!crossfadeSecs || crossfadeSecs <= 0) return;
     if (!durationRef.current || durationRef.current < crossfadeSecs * 2) return;
@@ -1228,6 +1245,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       .finally(() => { isFetchingMoreRef.current = false; });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, queue.length, repeat]);
+
+  // Native app: lock-screen / notification next & previous drive the queue
+  useEffect(() => {
+    if (!hasNativeAudio()) return;
+    onNativeRemote({ next, previous: prev });
+  }, [next, prev]);
 
   // Stable player value — does NOT include position/duration so it only
   // changes when a song actually changes, not every animation frame.

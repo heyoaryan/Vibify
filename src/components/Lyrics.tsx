@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, Loader2, Mic2 } from 'lucide-react';
+import { ArrowDown, Mic2 } from 'lucide-react';
 import type { LyricLine } from '../lyrics';
 import type { LyricsFetchStatus } from '../lyricsApi';
 
@@ -44,12 +44,12 @@ const Interlude = memo(function Interlude({ progress, active }: { progress: numb
 });
 
 // ─── States ───────────────────────────────────────────────────────────────────
-const LoadingState = () => (
-  <div className="flex h-full flex-col justify-center gap-4 px-6 sm:px-10">
-    <Loader2 size={22} className="mb-2 animate-spin text-white/40" />
-    {[72, 88, 54, 80, 62].map((w, i) => (
-      <div key={i} className="h-6 animate-pulse rounded-lg bg-white/[0.08] sm:h-8"
-        style={{ width: `${w}%`, animationDelay: `${i * 0.08}s` }} />
+const LoadingState = ({ desktop = false }: { desktop?: boolean }) => (
+  // Skeleton only (no spinner): lyric-shaped bars that gently pulse
+  <div className={`flex h-full flex-col justify-center gap-5 ${desktop ? 'pr-6' : 'px-5 sm:px-10'}`} aria-label="Loading lyrics" role="status">
+    {[78, 92, 60, 85, 70, 50].map((w, i) => (
+      <div key={i} className={`animate-pulse rounded-xl bg-white/[0.09] ${desktop ? 'h-10' : 'h-7 sm:h-8'}`}
+        style={{ width: `${w}%`, animationDelay: `${i * 0.12}s`, opacity: 1 - i * 0.12 }} />
     ))}
   </div>
 );
@@ -147,7 +147,7 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
     return () => clearInterval(t);
   }, [followPaused, scrollToActive]);
 
-  if (status === 'loading' || status === 'idle') return <LoadingState />;
+  if (status === 'loading' || status === 'idle') return <LoadingState desktop={desktop} />;
   if (status === 'none' || !rows.length) return <NoLyrics songTitle={songTitle} />;
 
   return (

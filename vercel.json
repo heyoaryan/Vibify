@@ -96,5 +96,17 @@
   ],
   "regions": [
     "bom1"
+  ],
+  "redirects": [
+    {
+      "source": "/download",
+      "destination": "https://expo.dev/artifacts/eas/5IQVpPrtvTw_tXnoiUeUpjEE0Jw4CtPAmGiB96LFwt0.apk",
+      "permanent": false
+    },
+    {
+      "source": "/download/android",
+      "destination": "/download",
+      "permanent": false
+    }
   ]
 }

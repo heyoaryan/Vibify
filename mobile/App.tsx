@@ -16,11 +16,16 @@ import * as WebBrowser from 'expo-web-browser';
 import Constants from 'expo-constants';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
+import { NativeAudioController, type NativeAudioEvent, type WebAudioCommand } from './nativeAudio';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const WEB_URL: string = (Constants.expoConfig?.extra?.webUrl as string | undefined) ?? 'https://music-vibify.vercel.app';
 const WEB_ORIGIN = new URL(WEB_URL).origin;
+const APP_VERSION = String(Constants.expoConfig?.version ?? '1');
+
+/** Runs before the website's own scripts: tells it this app can play audio natively. */
+const BOOT_JS = `window.VIBIFY_NATIVE = { audio: 1, platform: ${JSON.stringify(Platform.OS)}, version: ${JSON.stringify(APP_VERSION)} }; true;`;
 const AUTH_REDIRECT = 'vibify://auth';
 const BG = '#05090c';
 const BRAND = '#0aa895';
@@ -50,6 +55,17 @@ export default function App() {
   const canGoBackRef = useRef(false);
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const audioRef = useRef<NativeAudioController | null>(null);
+
+  // Native audio engine (lock screen, notification controls, background playback)
+  useEffect(() => {
+    const ctrl = new NativeAudioController((e: NativeAudioEvent) => {
+      webRef.current?.injectJavaScript(`window.__vibifyNativeAudio && window.__vibifyNativeAudio(${JSON.stringify(e)}); true;`);
+    });
+    audioRef.current = ctrl;
+    ctrl.init();
+    return () => { ctrl.destroy(); audioRef.current = null; };
+  }, []);
 
   const hideSplash = useCallback(() => {
     SplashScreen.hideAsync().catch(() => {});
@@ -82,10 +98,15 @@ export default function App() {
   }, []);
 
   const onMessage = useCallback(async (event: WebViewMessageEvent) => {
-    let msg: { type?: string; url?: string };
+    let msg: { type?: string; url?: string } & Partial<WebAudioCommand>;
     try {
       msg = JSON.parse(event.nativeEvent.data);
     } catch {
+      return;
+    }
+
+    if (msg.type === 'audio' && msg.cmd) {
+      audioRef.current?.handle(msg as unknown as WebAudioCommand);
       return;
     }
 
@@ -118,6 +139,7 @@ export default function App() {
   }, []);
 
   const retry = () => {
+    audioRef.current?.handle({ cmd: 'stop' });
     setFailed(false);
     setReloadKey(k => k + 1);
   };
@@ -143,6 +165,7 @@ export default function App() {
             containerStyle={styles.web}
             originWhitelist={['https://*', 'http://*', 'about:*', 'data:*', 'blob:*']}
             applicationNameForUserAgent="VibifyApp/1.0"
+            injectedJavaScriptBeforeContentLoaded={BOOT_JS}
             javaScriptEnabled
             domStorageEnabled
             cacheEnabled
