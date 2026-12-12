@@ -72,7 +72,7 @@ type Row =
   | { kind: 'line'; idx: number; t: number; end: number; text: string }
   | { kind: 'gap'; idx: number; t: number; end: number };
 
-export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, songTitle, artist, imageUrl, variant = 'mobile' }: LyricsProps) {
+export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, songTitle, variant = 'mobile' }: LyricsProps) {
   const desktop = variant === 'desktop';
   const synced = status === 'synced';
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -152,19 +152,12 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
 
   return (
     <div className="relative flex h-full w-full flex-col">
-      {/* Compact song header */}
-      {!desktop && (songTitle || imageUrl) && (
-        <div className="flex w-full shrink-0 items-center gap-3 px-5 pb-2 pt-1 sm:mx-auto sm:max-w-[47rem] sm:px-10">
-          {imageUrl && <img src={imageUrl} alt="" className="h-12 w-12 rounded-md object-cover shadow-lg ring-1 ring-white/10" />}
-          <div className="min-w-0">
-            <p className="truncate text-[15px] font-semibold text-white">{songTitle}</p>
-            {artist && <p className="truncate text-[13px] text-white/60">{artist}</p>}
-          </div>
-          {!synced && (
-            <span className="ml-auto shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/60">
-              Not synced
-            </span>
-          )}
+      {/* No song name here — the lyrics are the screen. Only flag unsynced text. */}
+      {!desktop && !synced && (
+        <div className="flex w-full shrink-0 justify-end px-5 pb-2 pt-1 sm:mx-auto sm:max-w-[47rem] sm:px-10">
+          <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+            Not synced
+          </span>
         </div>
       )}
 

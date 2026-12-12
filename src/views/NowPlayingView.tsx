@@ -1,11 +1,10 @@
 import {
-  ChevronDown, Heart, ListMusic, Mic2, MoreHorizontal,
+  ChevronDown, ListMusic, Mic2, MoreHorizontal,
   Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
   X,
   ChevronUp, History, Sparkles,
 } from 'lucide-react';
 import { useState, useEffect, useLayoutEffect, useRef, memo } from 'react';
-import { openArtist } from '../openArtist';
 
 // ─── Shimmer keyframes — injected once ───────────────────────────────────────
 const NP_KEYFRAMES = `
@@ -32,7 +31,6 @@ function injectNPStyles() {
 }
 
 import { usePlayer, usePlayback } from '../player';
-import { useNav } from '../nav';
 import { useNowPlayingClose } from '../nowPlayingClose';
 import { formatTime, gradientStyle, imgSize } from '../lib';
 import { useLyrics } from '../useLyrics';
@@ -40,7 +38,6 @@ import type { Song } from '../types';
 import { Artwork } from '../components/Artwork';
 import { SeekSlider } from '../components/Sliders';
 import { Lyrics } from '../components/Lyrics';
-import { useLikes } from '../likes';
 import { getSettings } from '../settings';
 import { openSongMenu } from '../components/SongMenu';
 import { BlurBg } from '../components/BlurBg';
@@ -417,10 +414,6 @@ export function NowPlayingView() {
     seek, cycleRepeat, toggleShuffle, queue, index, jumpToQueueItem,
   } = usePlayer();
   const closeOverlay = useNowPlayingClose();
-  const { navigate } = useNav();
-  const { isLiked, toggle: toggleLike } = useLikes();
-
-  const songLiked = isLiked(current?.id ?? '');
   const [lyricsOpen,      setLyricsOpen]      = useState(false);
   const [queueOpen,       setQueueOpen]       = useState(false);
   const isDesktop = useIsDesktop();
@@ -568,16 +561,6 @@ export function NowPlayingView() {
 
         <div className="flex items-center gap-1">
           <button
-            onClick={() => toggleLike(current)}
-            aria-label={songLiked ? 'Unlike' : 'Like'}
-            aria-pressed={songLiked}
-            className={`grid h-10 w-10 place-items-center rounded-full backdrop-blur sm:h-11 sm:w-11
-              transition-all hover:scale-105 active:scale-95
-              ${songLiked ? 'bg-accent-500/25 text-accent-400' : 'bg-white/10 text-white'}`}
-          >
-            <Heart size={16} className={songLiked ? 'fill-accent-400' : ''} />
-          </button>
-          <button
             onClick={toggleLyrics}
             aria-label="Lyrics"
             aria-pressed={showLyrics}
@@ -610,44 +593,20 @@ export function NowPlayingView() {
       {desktopLyrics && (
         <div className="relative z-10 grid min-h-0 flex-1 grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-10 px-12 pb-6 xl:px-20">
           <div className="flex min-h-0 flex-col items-center justify-center">
-            <div className="w-full max-w-[400px]">
+            <div className="w-full max-w-[440px]">
               <div className="relative aspect-square w-full">
                 <div
-                  className="lite-hide absolute -inset-4 rounded-3xl opacity-50 blur-2xl"
+                  className="lite-hide absolute -inset-6 rounded-[36px] opacity-60 blur-3xl"
                   style={current.imageUrl
                     ? { backgroundImage: `url(${imgSize(current.imageUrl, 50)})`, backgroundSize: 'cover' }
                     : { background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
                 />
-                <div data-np-art className={`relative h-full w-full overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/10 transition-transform duration-700 ${isPlaying ? 'scale-100' : 'scale-[0.95]'}`}>
-                  <Artwork title={current.title} hue={current.hue} hue2={current.hue2} imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-xl" hiRes />
+                <div data-np-art className={`relative h-full w-full overflow-hidden rounded-[28px] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.85)] ring-1 ring-white/[0.12] transition-transform duration-700 ${isPlaying ? 'scale-100' : 'scale-[0.95]'}`}>
+                  <Artwork title={current.title} hue={current.hue} hue2={current.hue2} imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-[28px]" hiRes />
+                  <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.10] via-transparent to-black/20" />
                 </div>
               </div>
-              <div className="mt-8 flex items-center gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-lg font-semibold text-white">{current.title}</p>
-                  <button
-                    onClick={() => openArtist(current.artist, navigate)}
-                    className="block max-w-full truncate text-left text-[15px] text-white/60 hover:text-white hover:underline"
-                  >
-                    {current.artist}
-                  </button>
-                </div>
-                <button
-                  onClick={() => toggleLike(current)}
-                  aria-label={songLiked ? 'Unlike' : 'Like'}
-                  className={`grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 transition-colors ${songLiked ? 'text-accent-400' : 'text-white/80 hover:text-white'}`}
-                >
-                  <Heart size={18} className={songLiked ? 'fill-accent-400' : ''} />
-                </button>
-                <button
-                  onClick={() => openSongMenu(current)}
-                  aria-label="More options"
-                  className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 text-white/80 hover:text-white"
-                >
-                  <MoreHorizontal size={18} />
-                </button>
-              </div>
-              <div className="mt-5 space-y-3">
+              <div className="mt-10 space-y-3">
                 <SeekBar seek={seek} songDuration={current.duration} />
                 {controlsRow}
               </div>
