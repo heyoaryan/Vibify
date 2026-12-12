@@ -16,6 +16,7 @@
  *   ?action=album&id=…                   → { success, data:{ …Collection, songs } }
  *   ?action=playlist&id=…&page=1         → { success, data:{ …Collection, songs, total } }
  *   ?action=artist&id=…&page=0           → { success, data:{ …Collection, songs, albums, total, lastPage } }
+ *   ?action=suggest&id=a,b&limit=20      → { success, data:[Song] }   (similar songs)
  *   ?action=trending&lang=hindi          → { success, data:[Song] }
  *   ?action=home                         → { success, data:{ charts, newAlbums, playlists, trending } }
  */
@@ -24,16 +25,18 @@ import forge from 'node-forge';
 import { HttpError, handle, q } from './_lib/http.js';
 
 const SAAVN = 'https://www.jiosaavn.com/api.php';
-const FALLBACKS = ['https://jiosavan-api2.vercel.app/api', 'https://saavn.dev/api'];
+// Public wrappers (jiosavan-api2.vercel.app, saavn.dev) went offline in 2026, so
+// there is no third-party fallback: we talk to JioSaavn directly with retries.
+const FALLBACKS: string[] = [];
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 // ─── Upstream ─────────────────────────────────────────────────────────────────
 
-async function saavn(call: string, params: Record<string, string | number>): Promise<Any> {
+async function saavn(call: string, params: Record<string, string | number>, ctx = 'web6dot0'): Promise<Any> {
   const qs = new URLSearchParams({
-    __call: call, _format: 'json', _marker: '0', api_version: '4', ctx: 'web6dot0',
+    __call: call, _format: 'json', _marker: '0', api_version: '4', ctx,
     ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])),
   });
   let lastErr: unknown;
@@ -201,9 +204,13 @@ export default handle(async (req, res) => {
       const list = (x: Any) => (Array.isArray(x.results) ? x.results : []).map(mapCollection);
       // Drop "A & B" / "A|B" combo pseudo-artists without a photo; keep real artist pages
       const allArtists = list(artists);
+      // Artists without a photo are kept only when their name matches the query
+      // (drops the long tail of unrelated / combo pseudo-artists)
+      const tokens = query.toLowerCase().split(/\s+/).filter(t => t.length >= 3);
+      const nameMatches = (n: string) => tokens.some(t => n.toLowerCase().includes(t));
       const seenArtist = new Map<string, ReturnType<typeof mapCollection>>();
       for (const a of allArtists) {
-        if (!(a.image.length > 0 || !/[&|,]/.test(a.name))) continue;
+        if (!a.image.length && (/[&|,]/.test(a.name) || !nameMatches(a.name))) continue;
         const key = a.name.toLowerCase().replace(/\s+/g, ' ').trim();
         const prev = seenArtist.get(key);
         // Same name twice → keep the one that has a photo
@@ -277,6 +284,21 @@ export default handle(async (req, res) => {
           lastPage: !all.length || pages.some(r => r.topSongs?.last_page === true),
         },
       });
+      return;
+    }
+
+    case 'suggest': {
+      // "Song radio": JioSaavn station seeded with one or more songs → similar songs
+      const ids = q(req, 'id').split(',').map(x => x.trim()).filter(Boolean).slice(0, 5);
+      if (!ids.length) throw new HttpError(400, 'id required');
+      const limit = clamp(q(req, 'limit'), 20, 1, 40);
+      const st = await saavn('webradio.createEntityStation', { entity_id: JSON.stringify(ids), entity_type: 'queue' }, 'android');
+      if (!st?.stationid) throw new HttpError(502, 'No suggestions');
+      const r = await saavn('webradio.getSong', { stationid: st.stationid, k: limit, next: 1 }, 'android');
+      const list = Object.values(r ?? {}).map((v: Any) => v?.song).filter(Boolean);
+      const seed = new Set(ids);
+      cache(res, 21600);
+      res.status(200).json({ success: true, data: songs(list).filter(x => x && !seed.has(x.id)) });
       return;
     }
 

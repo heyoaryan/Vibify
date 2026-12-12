@@ -5,10 +5,11 @@ import { usePlayer } from '../player';
 import type { Song } from '../types';
 import { Artwork } from '../components/Artwork';
 import { formatTime } from '../lib';
-import { searchSongs, getArtistSongs, searchSongsPage, searchCollections, type Collection } from '../saavn';
+import { searchSongs, getArtistSongs, searchSongsPage, searchCollections, dedupeSongs, type Collection } from '../saavn';
 import { getCachedSearch, setCachedSearch } from '../searchCache';
 import { getLikedSongs } from '../likes';
 import { CollectionShelf } from '../components/CollectionCard';
+import { SongMoreButton } from '../components/SongMenu';
 
 interface SpeechRecognitionLike {
   continuous: boolean;
@@ -54,22 +55,10 @@ function saveRecentSearch(q: string) {
 }
 
 // ─── Dedup helper ─────────────────────────────────────────────────────────────
+// Same recording listed several times (film album + compilations) → keep one,
+// preferring the original album so the song shows its own artwork.
 function deduplicateSongs(songs: Song[]): Song[] {
-  const seenIds = new Set<string>();
-  const seenTitleArtist = new Set<string>();
-  const seenImages = new Set<string>();
-  const result: Song[] = [];
-  for (const song of songs) {
-    if (seenIds.has(song.id)) continue;
-    const key = `${song.title.toLowerCase().trim()}|${song.artist.toLowerCase().trim()}`;
-    if (seenTitleArtist.has(key)) continue;
-    if (song.imageUrl && seenImages.has(song.imageUrl)) continue;
-    seenIds.add(song.id);
-    seenTitleArtist.add(key);
-    if (song.imageUrl) seenImages.add(song.imageUrl);
-    result.push(song);
-  }
-  return result;
+  return dedupeSongs(songs);
 }
 
 const GENRES = [
@@ -131,9 +120,12 @@ const SongRow = memo(function SongRow({
   song: Song; index: number; isCurrent: boolean; isPlaying: boolean; onPlay: () => void;
 }) {
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onPlay}
-      className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPlay(); } }}
+      className={`group flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-left
         transition-colors hover:bg-white/[0.06] active:bg-white/10
         ${isCurrent ? 'bg-brand-500/10' : ''}`}
     >
@@ -180,7 +172,8 @@ const SongRow = memo(function SongRow({
       <span className="hidden shrink-0 text-xs tabular-nums text-ink-600 sm:block">
         {formatTime(song.duration)}
       </span>
-    </button>
+      <SongMoreButton song={song} />
+    </div>
   );
 });
 

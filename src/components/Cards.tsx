@@ -6,6 +6,7 @@ import { usePlayer } from '../player';
 import { useNav } from '../nav';
 import { songsByIds } from '../lib';
 import { Artwork } from './Artwork';
+import { SongMoreButton } from './SongMenu';
 
 export const PlaylistCard = memo(function PlaylistCard({ playlist }: { playlist: Playlist }) {
   const { playSongs, current, isPlaying, togglePlay } = usePlayer();
@@ -63,9 +64,12 @@ export const SongRowCard = memo(function SongRowCard({
   isPlaying: boolean;
 }) {
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onPlay}
-      className="group flex w-full min-w-0 items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-white/5"
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPlay(); } }}
+      className="group flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-white/5"
     >
       <div className="relative h-12 w-12 shrink-0">
         <Artwork title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl} className="h-full w-full" rounded="rounded-lg" />
@@ -84,7 +88,8 @@ export const SongRowCard = memo(function SongRowCard({
           ))}
         </div>
       )}
-    </button>
+      <SongMoreButton song={song} className="-mr-1" />
+    </div>
   );
 });
 

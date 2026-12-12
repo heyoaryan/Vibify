@@ -9,6 +9,7 @@ import { PlayerBar } from './components/PlayerBar';
 import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PWAInstallProvider } from './pwaInstall';
 import { NoticeModal } from './components/NoticeModal';
+import { SongMenuHost } from './components/SongMenu';
 import { VibifyLogo } from './components/VibifyLogo';
 import { useIsLoggedIn, useAuthReady } from './auth';
 import { loadLikesFromServer } from './likes';
@@ -272,6 +273,7 @@ export default function App() {
         <PlayerProvider>
           <LyricsPrefetcher />
           <Shell />
+          <SongMenuHost />
           <NoticeModal
             open={guestLimitOpen}
             onClose={() => setGuestLimitOpen(false)}

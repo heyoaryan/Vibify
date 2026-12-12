@@ -77,3 +77,26 @@ create table if not exists rooms (
 
 create index if not exists rooms_updated_at_idx on rooms (updated_at);
 create index if not exists rooms_members_gin_idx on rooms using gin (members jsonb_path_ops);
+
+-- User playlists. Songs are stored as JSON snapshots (title, artist, art, src…)
+-- so a playlist renders without extra catalog lookups.
+create table if not exists playlists (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null references users (id) on delete cascade,
+  name         text not null,
+  description  text not null default '',
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now()
+);
+
+create index if not exists playlists_user_idx on playlists (user_id, updated_at desc);
+
+create table if not exists playlist_songs (
+  playlist_id  uuid not null references playlists (id) on delete cascade,
+  song_id      text not null,
+  song         jsonb not null,
+  added_at     timestamptz not null default now(),
+  primary key (playlist_id, song_id)
+);
+
+create index if not exists playlist_songs_order_idx on playlist_songs (playlist_id, added_at);

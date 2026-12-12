@@ -7,7 +7,7 @@ import { usePlayer } from '../player';
 import type { Song } from '../types';
 import { Artwork } from '../components/Artwork';
 import { SongRowCard } from '../components/Cards';
-import { getTrendingSongs, getNewReleases, getArtistSongs, searchSongs, getSongDetails, getHomeFeed, type Collection } from '../saavn';
+import { getTrendingSongs, getNewReleases, getArtistSongs, searchSongs, getSongDetails, getHomeFeed, dedupeSongs, originalsFirst, resolveOriginals, type Collection } from '../saavn';
 import { CollectionShelf } from '../components/CollectionCard';
 
 const YEAR = new Date().getFullYear();
@@ -46,9 +46,9 @@ function SkeletonAlbum() {
   );
 }
 
+/** Unique songs, original-album versions preferred (own artwork, not compilation covers). */
 function dedupe(songs: Song[]): Song[] {
-  const seen = new Set<string>();
-  return songs.filter(s => { if (seen.has(s.id)) return false; seen.add(s.id); return true; });
+  return originalsFirst(dedupeSongs(songs));
 }
 
 // ── Made For You moods ────────────────────────────────────────────────────────
@@ -163,6 +163,18 @@ export const HomeView = memo(function HomeView() {
       setSpotlight(spot);
       setForYou(forYouF);
       setLoading(false);
+
+      // Then quietly swap compilation copies ("World Music 2026"…) for the
+      // songs' original releases so every card shows the song's own artwork.
+      Promise.all([
+        resolveOriginals(picks, 6),
+        resolveOriginals(trendingF, 10),
+        resolveOriginals(releasesF, 8),
+        resolveOriginals(forYouF, 8),
+      ]).then(([p, t, r, f]) => {
+        setQuickPicks(p); setTrending(t); setReleases(r); setForYou(f);
+        if (_homeCache) _homeCache = { ..._homeCache, quickPicks: p, trending: t, releases: r, forYou: f };
+      }).catch(() => {});
     }).catch((err) => {
       console.error('HomeView fetch error:', err);
       setLoading(false);

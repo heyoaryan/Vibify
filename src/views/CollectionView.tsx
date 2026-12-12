@@ -5,6 +5,7 @@ import { usePlayer } from '../player';
 import { useLikes } from '../likes';
 import { Artwork } from '../components/Artwork';
 import { CollectionShelf } from '../components/CollectionCard';
+import { SongMoreButton } from '../components/SongMenu';
 import { formatTime, shuffleArray } from '../lib';
 import type { Song } from '../types';
 
@@ -177,6 +178,7 @@ export const CollectionView = memo(function CollectionView({ kind, id, title }: 
                   <Heart size={16} className={liked ? 'fill-accent-400' : ''} />
                 </button>
                 <span className="hidden w-10 text-right text-xs tabular-nums text-ink-300 sm:inline">{formatTime(s.duration)}</span>
+                <SongMoreButton song={s} />
               </div>
             </div>
           );

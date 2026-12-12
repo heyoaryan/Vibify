@@ -42,6 +42,8 @@ import { SeekSlider } from '../components/Sliders';
 import { Lyrics } from '../components/Lyrics';
 import { useLikes } from '../likes';
 import { getSettings } from '../settings';
+import { openSongMenu } from '../components/SongMenu';
+import { toast } from '../toast';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared backdrop + portal wrapper
@@ -105,7 +107,8 @@ function ActionSheet({ song, onClose }: { song: Song; onClose: () => void }) {
     }
   };
 
-  const handlePlayNext = () => { playNext(song); onClose(); };
+  const handlePlayNext = () => { playNext(song); toast('Playing next'); onClose(); };
+  const handleAddToPlaylist = () => { onClose(); openSongMenu(song, 'playlist'); };
 
   const handleGoToArtist = () => {
     onClose();
@@ -178,6 +181,14 @@ function ActionSheet({ song, onClose }: { song: Song; onClose: () => void }) {
               iconBg="hsl(260 55% 38%)"
               label="Play next"
               onClick={handlePlayNext}
+            />
+            {/* Add to playlist */}
+            <ActionRow
+              icon={ListMusic}
+              iconBg="hsl(330 55% 38%)"
+              label="Add to playlist"
+              onClick={handleAddToPlaylist}
+              suffix={<ChevronRight size={15} className="text-white/30" />}
             />
             {/* Go to artist */}
             <ActionRow

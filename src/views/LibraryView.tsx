@@ -1,10 +1,12 @@
-import { Heart, Play, Pause, Music2, Search, Shuffle } from 'lucide-react';
+import { Heart, Play, Pause, Music2, Plus, Search, Shuffle, Check, Loader2, X } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import { useNav } from '../nav';
 import { shuffleArray } from '../lib';
 import { useLikes } from '../likes';
 import { usePlayer } from '../player';
 import { Artwork } from '../components/Artwork';
+import { PlaylistCover, SongMoreButton } from '../components/SongMenu';
+import { createPlaylist, usePlaylists } from '../playlists';
 import { formatTime } from '../lib';
 
 export const LibraryView = memo(function LibraryView() {
@@ -12,7 +14,20 @@ export const LibraryView = memo(function LibraryView() {
   const { playSongs, current, isPlaying, togglePlay, jumpToQueueItem, queue } = usePlayer();
 
   const { navigate } = useNav();
+  const { playlists } = usePlaylists();
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState('');
+
+  const create = async () => {
+    setSaving(true);
+    const p = await createPlaylist(newName.trim() || 'My playlist');
+    setSaving(false);
+    setCreating(false);
+    setNewName('');
+    if (p) navigate({ name: 'playlist', id: p.id });
+  };
   const isLikedQueueActive = current != null && likedSongs.some(s => s.id === current.id);
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -43,6 +58,49 @@ export const LibraryView = memo(function LibraryView() {
 
   return (
     <div className="animate-fade-in pb-12">
+
+      {/* ── Your playlists ── */}
+      <section className="px-4 pb-5 pt-2 sm:px-6 lg:px-8">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-display text-lg font-bold text-ink-50 sm:text-xl">Your playlists</h2>
+          {!creating && (
+            <button onClick={() => setCreating(true)}
+              className="flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3.5 py-1.5 text-xs font-semibold text-ink-100 transition hover:bg-white/[0.12]">
+              <Plus size={14} /> New playlist
+            </button>
+          )}
+        </div>
+        {creating && (
+          <form onSubmit={(e) => { e.preventDefault(); create(); }} className="mb-4 flex gap-2">
+            <input autoFocus value={newName} maxLength={80} onChange={(e) => setNewName(e.target.value)} placeholder="Playlist name"
+              className="min-w-0 flex-1 rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-2.5 text-sm text-ink-50 outline-none placeholder:text-ink-400 focus:border-brand-400/50" />
+            <button type="submit" disabled={saving} className="flex items-center gap-1.5 rounded-xl bg-brand-400 px-4 text-sm font-semibold text-ink-950 disabled:opacity-60">
+              {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />} Create
+            </button>
+            <button type="button" aria-label="Cancel" onClick={() => setCreating(false)} className="grid w-10 place-items-center rounded-xl bg-white/[0.07] text-ink-200">
+              <X size={16} />
+            </button>
+          </form>
+        )}
+        <div className="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
+          {playlists.map(p => (
+            <button key={p.id} onClick={() => navigate({ name: 'playlist', id: p.id })} className="group w-32 shrink-0 text-left sm:w-36">
+              <PlaylistCover covers={p.covers} className="aspect-square w-full rounded-2xl shadow-card transition-transform group-hover:scale-[1.03]" />
+              <p className="mt-2 truncate text-sm font-semibold text-ink-50">{p.name}</p>
+              <p className="text-xs text-ink-400">{p.count} song{p.count === 1 ? '' : 's'}</p>
+            </button>
+          ))}
+          {playlists.length === 0 && !creating && (
+            <button onClick={() => setCreating(true)} className="group w-32 shrink-0 text-left sm:w-36">
+              <div className="grid aspect-square w-full place-items-center rounded-2xl border border-dashed border-white/15 bg-white/[0.03] text-ink-300 transition group-hover:border-brand-400/40 group-hover:text-brand-300">
+                <Plus size={28} />
+              </div>
+              <p className="mt-2 text-sm font-semibold text-ink-100">Create playlist</p>
+              <p className="text-xs text-ink-400">Save songs you love</p>
+            </button>
+          )}
+        </div>
+      </section>
 
       {/* ── Hero header — full-bleed gradient ── */}
       <div
@@ -199,6 +257,7 @@ export const LibraryView = memo(function LibraryView() {
                       className="shrink-0 rounded-full p-1.5 text-accent-400 transition-colors hover:bg-white/10">
                       <Heart size={15} className="fill-accent-400" />
                     </button>
+                    <SongMoreButton song={song} />
                   </div>
                 </li>
               );

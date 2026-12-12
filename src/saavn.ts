@@ -18,7 +18,6 @@ import { searchJamendo, getTrendingJamendo, getJamendoTrackUrl, isJamendoId } fr
 
 const OWN_API = '/api/saavn';
 const YEAR = new Date().getFullYear();
-const FALLBACK_API = 'https://jiosavan-api2.vercel.app/api';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -142,19 +141,62 @@ function mapSong(s: ApiSong): Song | null {
   };
 }
 
-/** Deduplicate songs by id, then by title+artist */
-function dedupSongs(songs: Song[]): Song[] {
-  const seenIds = new Set<string>();
-  const seenTitleArtist = new Set<string>();
-  return songs.filter(s => {
-    if (seenIds.has(s.id)) return false;
-    const key = `${s.title.toLowerCase().trim()}|${s.artist.toLowerCase().trim()}`;
-    if (seenTitleArtist.has(key)) return false;
-    seenIds.add(s.id);
-    seenTitleArtist.add(key);
-    return true;
-  });
+// ─── Duplicates & compilations ──────────────────────────────────────────────
+// JioSaavn lists the same recording many times: on its own film/album and in
+// compilations ("Best of 2026", "Bollywood Monsoon", "Romantic Hits"…), which
+// also carry the compilation's cover instead of the song's own artwork.
+
+const COMPILATION_RE = /\b(best of|greatest|hits|top\s?\d+|collection|jukebox|vol\.?\s?\d|volume|mashup|monsoon|romantic|party|love songs|songs|playlist|chartbusters|superhits|evergreen|non.?stop|world music|music day|(?:19|20)\d\d)\b/i;
+
+/** True when a song's album looks like a various-artists compilation. */
+export function isCompilation(s: Song): boolean {
+  const album = (s.album || '').toLowerCase();
+  if (!album) return false;
+  if (album === s.title.toLowerCase()) return false;
+  return COMPILATION_RE.test(album);
 }
+
+const baseTitle = (t: string) => t.toLowerCase()
+  .replace(/\s*[([].*?[)\]]/g, '')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ')
+  .trim();
+const artistSet = (a: string) => new Set(a.toLowerCase().split(',').map(x => x.trim()).filter(Boolean));
+
+/**
+ * Remove duplicate songs: same id, or same title by (any of) the same artists.
+ * When a song appears twice, the version from its original album wins over a
+ * compilation copy, so the song shows its own artwork.
+ */
+export function dedupeSongs(songs: Song[]): Song[] {
+  const out: Song[] = [];
+  const ids = new Set<string>();
+  const byTitle = new Map<string, number[]>();
+  for (const s of songs) {
+    if (ids.has(s.id)) continue;
+    ids.add(s.id);
+    const key = baseTitle(s.title);
+    const artists = artistSet(s.artist);
+    const twinIdx = (byTitle.get(key) ?? []).find(i => {
+      const o = out[i];
+      const oa = artistSet(o.artist);
+      return [...artists].some(a => oa.has(a)) || (s.duration > 0 && Math.abs(o.duration - s.duration) <= 2);
+    });
+    if (twinIdx !== undefined) {
+      if (isCompilation(out[twinIdx]) && !isCompilation(s)) out[twinIdx] = s;
+      continue;
+    }
+    byTitle.set(key, [...(byTitle.get(key) ?? []), out.length]);
+    out.push(s);
+  }
+  return out;
+}
+
+/** Originals first, compilation copies last (stable). */
+export function originalsFirst(songs: Song[]): Song[] {
+  return [...songs.filter(s => !isCompilation(s)), ...songs.filter(isCompilation)];
+}
+
+const dedupSongs = dedupeSongs;
 
 // ─── Core fetch functions ────────────────────────────────────────────────────
 
@@ -172,12 +214,9 @@ async function withFallback<T>(own: string, fallback: string | null, signal?: Ab
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
   }
-  if (!fallback) return null;
-  try {
-    return await getJson<T>(`${FALLBACK_API}${fallback}`, signal);
-  } catch {
-    return null;
-  }
+  // Public wrappers went offline in 2026; our own /api/saavn is the source.
+  void fallback;
+  return null;
 }
 
 const mapAll = (list: ApiSong[] | undefined) =>
@@ -405,4 +444,40 @@ export function getHomeFeed(): Promise<{ charts: Collection[]; newAlbums: Collec
       trending: mapCollections(r.data.trending),
     };
   }).catch(() => empty);
+}
+
+/**
+ * Songs similar to the given seed songs (JioSaavn song radio).
+ * Seeds should be JioSaavn song ids (Jamendo ids are ignored).
+ */
+export function getSuggestions(seedIds: string[], limit = 20): Promise<Song[]> {
+  const ids = [...new Set(seedIds.filter(id => id && !isJamendoId(id)))].slice(0, 5);
+  if (!ids.length) return Promise.resolve([]);
+  return cached(`suggest:${ids.join(',')}:${limit}`, async () => {
+    const r = await withFallback<{ success: boolean; data: ApiSong[] }>(
+      `?action=suggest&id=${encodeURIComponent(ids.join(','))}&limit=${limit}`, null);
+    return r?.success ? dedupeSongs(mapAll(r.data)) : [];
+  }).catch(() => []);
+}
+
+/**
+ * Swap compilation copies for the song's original release (own artwork),
+ * by searching "<title> <artist>" and picking the same song from its real album.
+ * Only the first `max` compilation songs are looked up (results are CDN-cached).
+ */
+export async function resolveOriginals(list: Song[], max = 8): Promise<Song[]> {
+  const targets = list.filter(isCompilation).slice(0, max);
+  if (!targets.length) return list;
+  const swaps = new Map<string, Song>();
+  await Promise.all(targets.map(async (s) => {
+    const firstArtist = s.artist.split(',')[0].trim();
+    const found = await searchSaavnSongs(`${baseTitle(s.title)} ${firstArtist}`, 10).catch(() => [] as Song[]);
+    const want = baseTitle(s.title);
+    const artists = artistSet(s.artist);
+    const original = found.find(f =>
+      !isCompilation(f) && baseTitle(f.title) === want &&
+      [...artistSet(f.artist)].some(a => artists.has(a)));
+    if (original) swaps.set(s.id, original);
+  }));
+  return dedupeSongs(list.map(s => swaps.get(s.id) ?? s));
 }

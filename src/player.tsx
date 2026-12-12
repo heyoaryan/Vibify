@@ -14,7 +14,7 @@ import { shuffleArray } from './lib';
 import { canGuestPlaySong, consumeGuestPlayback } from './auth';
 import { getSettings } from './settings';
 import { recordPlay, addListenSeconds, flushListenSeconds } from './history';
-import { getQuickRecommendations } from './recommendations';
+import { getAutoplaySongs } from './recommendations';
 import { getJamendoTrackUrl, isJamendoId } from './jamendo';
 import { getSongDetails } from './saavn';
 
@@ -57,6 +57,8 @@ type PlayerContextValue = {
   moveInQueue: (songId: string, dir: -1 | 1) => void;
   /** Drop every song after the current one */
   clearUpNext: () => void;
+  /** Append a song to the end of the queue (starts playing if nothing is queued) */
+  addToQueue: (song: Song) => void;
 };
 
 type PlaybackContextValue = {
@@ -1146,6 +1148,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setQueue(nextQ);
   }, []);
 
+  const addToQueue = useCallback((song: Song) => {
+    const q = queueRef.current;
+    if (!q.length) { playSongs([song], song.id); return; }
+    const cur = indexRef.current;
+    const without = q.filter((s, k) => k <= cur || s.id !== song.id);
+    if (without.some((s, k) => k <= cur && s.id === song.id) && q[cur]?.id === song.id) return;
+    setQueue([...without, song]);
+    sourceQueueRef.current = [...sourceQueueRef.current.filter((s) => s.id !== song.id), song];
+  }, [playSongs]);
+
   const clearUpNext = useCallback(() => {
     const q = queueRef.current;
     const cur = indexRef.current;
@@ -1191,7 +1203,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     isFetchingMoreRef.current = true;
     const existingIds = new Set(queue.map((s) => s.id));
 
-    getQuickRecommendations(current.artist, 10)
+    getAutoplaySongs(current, 10)
       .then((results) => {
         const fresh = results.filter((s) => !existingIds.has(s.id)).slice(0, 10);
         if (!fresh.length) return;
@@ -1211,13 +1223,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       repeat, shuffle, hasStarted,
       playSongs, togglePlay, next, prev, seek, setVolume, toggleMute,
       cycleRepeat, toggleShuffle, playNext, jumpToQueueItem, clearPlayer,
-      removeFromQueue, moveInQueue, clearUpNext,
+      removeFromQueue, moveInQueue, clearUpNext, addToQueue,
     }),
     [
       queue, index, current, isPlaying, volume, muted,
       repeat, shuffle, hasStarted, playSongs, togglePlay, next, prev, seek,
       setVolume, toggleMute, cycleRepeat, toggleShuffle, playNext, jumpToQueueItem, clearPlayer,
-      removeFromQueue, moveInQueue, clearUpNext,
+      removeFromQueue, moveInQueue, clearUpNext, addToQueue,
     ],
   );
 
