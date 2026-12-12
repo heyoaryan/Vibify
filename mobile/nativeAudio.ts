@@ -37,9 +37,28 @@ export type NativeAudioEvent =
 
 const LOCK_OPTIONS = { showNextTrack: true, showPreviousTrack: true };
 
+/**
+ * Small artwork for the notification / lock screen. expo-audio puts the whole
+ * decoded bitmap into the notification: a 500×500 image is ~1 MB, Android's
+ * limit for one such message is 1 MB, and a few quick song changes in a row
+ * pushed it over → the app was killed. 150×150 is ~90 KB.
+ */
+function smallArt(url?: string): string | undefined {
+  if (!url) return undefined;
+  return url.replace(/\d{2,4}x\d{2,4}(?=[._-])/, '150x150');
+}
+
 function toMeta(m?: WebMeta | null): AudioMetadata {
   if (!m) return {};
-  return { title: m.title, artist: m.artist, albumTitle: m.album ?? 'Vibify', artworkUrl: m.artworkUrl };
+  return { title: m.title, artist: m.artist, albumTitle: m.album ?? 'Vibify', artworkUrl: smallArt(m.artworkUrl) };
+}
+
+const sameMeta = (a?: WebMeta | null, b?: WebMeta | null) =>
+  !!a && !!b && a.title === b.title && a.artist === b.artist && a.artworkUrl === b.artworkUrl;
+
+/** Run a listener body; an error must never reach React Native (a release build would close the app). */
+function safe<A extends unknown[]>(fn: (...args: A) => void) {
+  return (...args: A) => { try { fn(...args); } catch (err) { console.warn('[vibify audio]', err); } };
 }
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((u, i) => u === b[i]);
@@ -55,12 +74,15 @@ export class NativeAudioController {
   /** After we load/skip, ignore stray track changes until the player reaches our target. */
   private settleUntil = 0;
   private reconcileTimer: ReturnType<typeof setTimeout> | null = null;
+  private followed = new Map<string, number>(); // songs we told the website about → when
   /** Last known position of the playing item — tells a natural song end from a skip. */
   private lastTime = 0;
   private lastDuration = 0;
   private lockScreenActive = false;
   private meta: WebMeta | null = null;
   private metaBySrc = new Map<string, WebMeta>(); // name / artist / art of every queued song
+  private shownMeta: WebMeta | null = null;      // what the lock screen shows now
+  private metaTimer: ReturnType<typeof setTimeout> | null = null;
   private subs: Array<{ remove: () => void }> = [];
 
   constructor(private emit: (e: NativeAudioEvent) => void) {}
@@ -74,7 +96,7 @@ export class NativeAudioController {
     const pl = createAudioPlaylist({ sources: [], updateInterval: 500, loop: 'none' });
     this.playlist = pl;
 
-    const statusSub = pl.addListener('playlistStatusUpdate', (s) => {
+    const statusSub = pl.addListener('playlistStatusUpdate', safe((s) => {
       if (s.didJustFinish) {
         // the last song in the native playlist ended
         this.finishedAt = Date.now();
@@ -90,8 +112,8 @@ export class NativeAudioController {
         playing: !!s.playing,
         isBuffering: !!s.isBuffering,
       });
-    });
-    const trackSub = pl.addListener('trackChanged', ({ currentIndex, previousIndex }) => {
+    }));
+    const trackSub = pl.addListener('trackChanged', safe(({ currentIndex, previousIndex }) => {
       const wasNearEnd = this.lastDuration > 0 && this.lastTime >= this.lastDuration - 2.5;
       this.lastTime = 0;
       this.lastDuration = 0;
@@ -106,7 +128,7 @@ export class NativeAudioController {
         return;
       }
       this.follow(currentIndex, wasNearEnd && currentIndex === previousIndex + 1, currentIndex > previousIndex ? 1 : -1);
-    });
+    }));
     this.subs.push(statusSub as unknown as { remove: () => void }, trackSub as unknown as { remove: () => void });
   }
 
@@ -118,12 +140,26 @@ export class NativeAudioController {
 
   private showMetaFor(src: string | undefined) {
     const m = src ? this.metaBySrc.get(src) : undefined;
-    if (!m || !this.playlist) return;
-    if (this.meta && this.meta.title === m.title && this.meta.artist === m.artist && this.meta.artworkUrl === m.artworkUrl) return;
+    if (m) this.pushMeta(m);
+  }
+
+  /**
+   * Update the lock screen / notification. Coalesced: when songs change quickly
+   * (5 nexts in a row) only the song it lands on is sent, once — every update
+   * rebuilds the notification, so a burst of them is what used to overload it.
+   */
+  private pushMeta(m: WebMeta | null) {
+    if (!m) return;
     this.meta = m;
-    if (this.lockScreenActive) {
-      try { this.playlist.updateLockScreenMetadata(toMeta(m)); } catch { /* ignore */ }
-    }
+    if (!this.lockScreenActive) return;
+    if (this.metaTimer) clearTimeout(this.metaTimer);
+    this.metaTimer = setTimeout(safe(() => {
+      this.metaTimer = null;
+      const want = this.meta;
+      if (!want || sameMeta(want, this.shownMeta) || !this.playlist) return;
+      this.shownMeta = want;
+      this.playlist.updateLockScreenMetadata(toMeta(want));
+    }), 350);
   }
 
   /** Tell the website which song the player is on now. */
@@ -131,19 +167,22 @@ export class NativeAudioController {
     this.index = i;
     if (Date.now() - this.finishedAt < 2500) return;
     const src = this.sources[i];
-    if (src) this.emit({ kind: 'track', src, natural, dir });
+    if (!src) return;
+    this.followed.set(src, Date.now());
+    if (this.followed.size > 30) this.followed.delete(this.followed.keys().next().value as string);
+    this.emit({ kind: 'track', src, natural, dir });
   }
 
   private scheduleReconcile() {
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
-    this.reconcileTimer = setTimeout(() => {
+    this.reconcileTimer = setTimeout(safe(() => {
       this.reconcileTimer = null;
       const pl = this.playlist;
       if (!pl) return;
       if (Date.now() < this.settleUntil) { this.scheduleReconcile(); return; }
       const i = pl.currentIndex;
       if (i >= 0 && i !== this.index) this.follow(i, false, i > this.index ? 1 : -1);
-    }, Math.max(50, this.settleUntil - Date.now() + 100));
+    }), Math.max(50, this.settleUntil - Date.now() + 100));
   }
 
   private sendEnded() {
@@ -203,8 +242,9 @@ export class NativeAudioController {
       if (!this.lockScreenActive) {
         pl.setActiveForLockScreen(true, toMeta(this.meta), LOCK_OPTIONS);
         this.lockScreenActive = true;
+        this.shownMeta = this.meta;
       } else {
-        pl.updateLockScreenMetadata(toMeta(this.meta));
+        this.pushMeta(this.meta);
       }
     } catch { /* lock screen unavailable */ }
   }
@@ -215,6 +255,13 @@ export class NativeAudioController {
     try {
       switch (command.cmd) {
         case 'play': {
+          // The website catching up on a song the player already moved past
+          // (quick lock-screen nexts): don't drag the player back to it — the
+          // website gets the newer song next and follows that.
+          const followedAt = this.followed.get(command.src);
+          this.followed.delete(command.src);
+          if (followedAt && Date.now() - followedAt < 4000 && this.sources[pl.currentIndex] !== command.src) break;
+
           this.rememberMetas(command.queue ?? [command.src], command.metas);
           // the queue's own entry for this song wins over `meta`, which can lag a song behind
           this.meta = this.metaBySrc.get(command.src) ?? command.meta ?? this.meta;
@@ -223,6 +270,7 @@ export class NativeAudioController {
           const queue = command.queue?.length ? command.queue : [command.src];
           const index = command.queue?.length ? Math.max(0, Math.min(command.index ?? 0, queue.length - 1)) : 0;
           const songChanging = this.sources[pl.currentIndex] !== command.src;
+
 
           if (this.pending && songChanging) {
             this.load(queue, index, at);
@@ -252,15 +300,14 @@ export class NativeAudioController {
           // the website must not put the previous song's name back)
           if (this.sources[pl.currentIndex] && this.metaBySrc.get(this.sources[pl.currentIndex])?.title !== command.meta.title
             && this.metaBySrc.has(this.sources[pl.currentIndex])) break;
-          this.meta = command.meta;
-          if (this.lockScreenActive) pl.updateLockScreenMetadata(toMeta(command.meta));
+          this.pushMeta(command.meta);
           break;
         case 'stop':
           pl.pause();
           pl.clear();
           this.sources = [];
           this.pending = null;
-          if (this.lockScreenActive) { pl.clearLockScreenControls(); this.lockScreenActive = false; }
+          if (this.lockScreenActive) { pl.clearLockScreenControls(); this.lockScreenActive = false; this.shownMeta = null; }
           break;
       }
     } catch (err) {
@@ -270,6 +317,7 @@ export class NativeAudioController {
 
   destroy() {
     if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+    if (this.metaTimer) clearTimeout(this.metaTimer);
     this.subs.forEach(s => { try { s.remove(); } catch { /* ignore */ } });
     try { this.playlist?.destroy(); } catch { /* ignore */ }
     this.playlist = null;

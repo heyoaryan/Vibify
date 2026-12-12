@@ -228,3 +228,11 @@ html.lite [class*="backdrop-blur"] {
   backdrop-filter: none !important;
 }
 html.lite .lite-hide { display: none !important; }
+
+/* Voice search: rings pulsing out of the mic (transform + opacity only) */
+@keyframes vs-ring {
+  0%   { transform: scale(1);   opacity: 0.9; }
+  100% { transform: scale(2.3); opacity: 0; }
+}
+.vs-ring { animation: vs-ring 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; will-change: transform, opacity; }
+@media (prefers-reduced-motion: reduce) { .vs-ring { animation: none; opacity: 0.4; } }

@@ -20,6 +20,17 @@ import { NativeAudioController, type NativeAudioEvent, type WebAudioCommand } fr
 import { NativeVoiceController, voiceAvailable, type VoiceCommand, type VoiceEvent } from './nativeVoice';
 import { useAppUpdates } from './appUpdates';
 
+// A JavaScript error anywhere in the app shell (an audio / lock-screen event,
+// a bridge message…) must never close the app: in a release build React
+// Native's default handler kills the app on any uncaught error. Log it instead.
+type ErrorHandler = (error: unknown, isFatal?: boolean) => void;
+const errorUtils = (globalThis as { ErrorUtils?: { setGlobalHandler: (h: ErrorHandler) => void } }).ErrorUtils;
+if (!__DEV__ && errorUtils) {
+  errorUtils.setGlobalHandler((error, isFatal) => {
+    console.warn('[vibify] uncaught error', isFatal ? '(fatal)' : '', error);
+  });
+}
+
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const WEB_URL: string = (Constants.expoConfig?.extra?.webUrl as string | undefined) ?? 'https://music-vibify.vercel.app';
@@ -73,10 +84,12 @@ export default function App() {
   // Native audio engine (lock screen, notification controls, background playback)
   useEffect(() => {
     const ctrl = new NativeAudioController((e: NativeAudioEvent) => {
-      webRef.current?.injectJavaScript(`window.__vibifyNativeAudio && window.__vibifyNativeAudio(${JSON.stringify(e)}); true;`);
+      try {
+        webRef.current?.injectJavaScript(`try{window.__vibifyNativeAudio && window.__vibifyNativeAudio(${JSON.stringify(e)})}catch(e){} true;`);
+      } catch { /* WebView gone (reloading) */ }
     });
     audioRef.current = ctrl;
-    ctrl.init();
+    ctrl.init().catch(() => {});
     return () => { ctrl.destroy(); audioRef.current = null; };
   }, []);
 
@@ -119,11 +132,11 @@ export default function App() {
     }
 
     if (msg.type === 'audio' && msg.cmd) {
-      audioRef.current?.handle(msg as unknown as WebAudioCommand);
+      try { audioRef.current?.handle(msg as unknown as WebAudioCommand); } catch { /* never crash on a bad message */ }
       return;
     }
     if (msg.type === 'voice' && msg.cmd) {
-      voiceRef.current?.handle(msg as unknown as VoiceCommand);
+      voiceRef.current?.handle(msg as unknown as VoiceCommand).catch(() => {});
       return;
     }
 

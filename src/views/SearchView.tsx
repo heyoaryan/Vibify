@@ -1,4 +1,4 @@
-import { Loader2, Mic, MicOff, Music2, Play, Search as SearchIcon, X, Clock, ChevronRight } from 'lucide-react';
+import { Loader2, Mic, Music2, Play, Search as SearchIcon, X, Clock, ChevronRight } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlayer } from '../player';
@@ -11,42 +11,7 @@ import { getLikedSongs } from '../likes';
 import { CollectionCard, CollectionShelf } from '../components/CollectionCard';
 import { useNav } from '../nav';
 import { SongMoreButton } from '../components/SongMenu';
-import { Portal } from '../components/Portal';
-import { hasNativeVoice, NativeSpeechRecognition } from '../nativeVoice';
-
-/** Browser speech recognition, or the app's native one inside the Vibify app. */
-function getSpeechCtor(): SpeechRecognitionConstructor | undefined {
-  // In the app, always use the app's own recogniser: the Android WebView exposes
-  // webkitSpeechRecognition but never gets the microphone, so it always says
-  // "permission denied" even after the user allowed it.
-  if (hasNativeVoice()) return NativeSpeechRecognition as unknown as SpeechRecognitionConstructor;
-  if (window.ReactNativeWebView) return undefined;
-  return window.SpeechRecognition || window.webkitSpeechRecognition;
-}
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  start: () => void;
-  stop: () => void;
-  onresult: ((event: {
-    results: ArrayLike<ArrayLike<{ transcript: string; confidence: number }> & { isFinal: boolean }>;
-  }) => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  onend: (() => void) | null;
-}
-
-interface SpeechRecognitionConstructor {
-  new (): SpeechRecognitionLike;
-}
-
-declare global {
-  interface Window {
-    webkitSpeechRecognition?: SpeechRecognitionConstructor;
-    SpeechRecognition?: SpeechRecognitionConstructor;
-  }
-}
+import { VoiceSearch, getSpeechCtor } from '../components/VoiceSearch';
 
 // ─── Recent searches (kept across visits) ────────────────────────────────────
 const RECENT_KEY = 'vibify-recent-searches';
@@ -232,10 +197,10 @@ export const SearchView = memo(function SearchView() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
-  const [voiceListening, setVoiceListening] = useState(false);
-  const [interimTranscript, setInterimTranscript] = useState('');
-  const [voiceSupported, setVoiceSupported] = useState(false);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  // A sung line we searched for: results show, but the long line stays out of the search box
+  const [voiceLabel, setVoiceLabel] = useState<string | null>(null);
+  const voiceSupported = useMemo(() => !!getSpeechCtor(), []);
 
   // Recent searches — shown as dropdown only when input is empty + focused
   const [recents, setRecents] = useState<string[]>([]);
@@ -252,7 +217,6 @@ export const SearchView = memo(function SearchView() {
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<(() => void) | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const recentsRef = useRef<HTMLDivElement>(null);
 
@@ -348,15 +312,6 @@ export const SearchView = memo(function SearchView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ── Voice recognition ─────────────────────────────────────────────────────
-  useEffect(() => {
-    const Ctor = getSpeechCtor();
-    if (!Ctor) { setVoiceSupported(false); return; }
-    setVoiceSupported(true);
-    // Store the constructor so we can create a fresh instance each time
-    recognitionRef.current = null;
-    return () => { recognitionRef.current?.stop(); recognitionRef.current = null; };
-  }, []);
 
   // ── Search effect — local instant + debounced remote ─────────────────────
   useEffect(() => {
@@ -531,83 +486,26 @@ export const SearchView = memo(function SearchView() {
     if (query.trim()) { saveRecentSearch(query.trim()); setRecentList(getRecentSearches()); }
   }, [current, togglePlay, playSongs, results]);
 
-  const toggleVoiceSearch = useCallback(() => {
-    if (voiceListening) {
-      // Stop whatever is currently listening
-      try { recognitionRef.current?.stop(); } catch { /* ignore */ }
-      recognitionRef.current = null;
-      setVoiceListening(false);
-      setInterimTranscript('');
-      return;
-    }
+  const openVoice = useCallback(() => {
+    if (current && isPlaying) togglePlay(); // the mic shouldn't hear the music
+    setVoiceOpen(true);
+  }, [current, isPlaying, togglePlay]);
 
-    const Ctor = getSpeechCtor();
-    if (!Ctor) {
-      setVoiceError('Voice search is not supported in this browser.');
-      return;
-    }
+  const closeVoice = useCallback(() => setVoiceOpen(false), []);
 
-    // Always create a fresh instance to avoid InvalidStateError on reuse
-    const rec = new Ctor();
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.lang = 'en-IN';
+  const onVoiceResult = useCallback((text: string) => {
+    setVoiceOpen(false);
+    setShowRecents(false);
+    inputRef.current?.blur();
+    // A short phrase is a song / artist name → it goes in the box like typing.
+    // A long one is a sung line → search with it, but keep the box clean.
+    const words = text.split(' ').filter(Boolean);
+    setVoiceLabel(words.length > 6 ? text : null);
+    setQuery(text);
+    if (words.length <= 6) { saveRecentSearch(text); setRecentList(getRecentSearches()); }
+  }, []);
 
-    rec.onresult = (event: { results: ArrayLike<ArrayLike<{ transcript: string; confidence: number }> & { isFinal: boolean }> }) => {
-      let interim = '', final = '';
-      for (let i = event.results.length - 1; i >= 0; i--) {
-        const t = event.results[i][0]?.transcript ?? '';
-        if (event.results[i].isFinal) final = t; else interim = t;
-      }
-      setInterimTranscript(interim);
-      if (final) {
-        setVoiceError(null);
-        setQuery(final);
-        try { rec.stop(); } catch { /* ignore */ }
-        recognitionRef.current = null;
-        setVoiceListening(false);
-        setInterimTranscript('');
-      }
-    };
-
-    rec.onerror = (ev: { error: string }) => {
-      recognitionRef.current = null;
-      setVoiceListening(false);
-      setInterimTranscript('');
-      if (ev.error === 'not-allowed' || ev.error === 'permission-denied') {
-        setVoiceError('Microphone access was denied. Please allow microphone permission and try again.');
-      } else if (ev.error === 'no-speech') {
-        setVoiceError('No speech detected. Please try again.');
-      } else if (ev.error === 'network') {
-        setVoiceError('Network error. Please check your connection and try again.');
-      } else {
-        setVoiceError('Voice search could not be completed. Please try again.');
-      }
-    };
-
-    rec.onend = () => {
-      // Only clear listening state if this instance is still the active one
-      if (recognitionRef.current === rec) {
-        recognitionRef.current = null;
-        setVoiceListening(false);
-        setInterimTranscript('');
-      }
-    };
-
-    recognitionRef.current = rec;
-    setVoiceError(null);
-    setInterimTranscript('');
-    setVoiceListening(true);
-    if (current && isPlaying) togglePlay();
-
-    try {
-      rec.start();
-    } catch {
-      recognitionRef.current = null;
-      setVoiceListening(false);
-      setVoiceError('Voice search could not be started. Please try again.');
-    }
-  }, [voiceListening, current, isPlaying, togglePlay]);
+  const voiceActive = !!voiceLabel && voiceLabel === query;
 
   const playGenre = useCallback(async (g: typeof GENRES[0]) => {
     const cached = _searchCache.get('genre:' + g.query);
@@ -662,11 +560,11 @@ export const SearchView = memo(function SearchView() {
         <input
           ref={inputRef}
           autoFocus
-          value={query}
+          value={voiceActive ? '' : query}
           onChange={handleInputChange}
           onFocus={handleInputFocus}
           onKeyDown={handleKeyDown}
-          placeholder={voiceListening ? 'Listening...' : 'What do you want to listen to?'}
+          placeholder={voiceActive ? 'Search what you sang…' : 'What do you want to listen to?'}
           className="h-12 w-full rounded-full border border-white/10 bg-white/[0.07]
             pl-12 pr-24 text-[15px] font-medium text-ink-50 placeholder:text-ink-400
             outline-none transition-all
@@ -674,16 +572,10 @@ export const SearchView = memo(function SearchView() {
             sm:h-14 sm:pl-14 sm:pr-28 sm:text-base"
         />
         <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1 sm:right-3.5">
-          {voiceListening ? (
-            <button onClick={toggleVoiceSearch} aria-label="Stop voice search"
-              className="rounded-full bg-red-500/15 p-2 text-red-300 transition-colors hover:bg-red-500/25">
-              <MicOff size={16} />
-            </button>
-          ) : (
-            <button onClick={toggleVoiceSearch} aria-label="Voice search"
-              disabled={!voiceSupported}
-              className={`rounded-full p-2 transition-colors ${voiceSupported ? 'text-ink-300 hover:text-ink-50' : 'cursor-not-allowed text-ink-500'}`}>
-              <Mic size={16} />
+          {voiceSupported && (
+            <button onClick={openVoice} aria-label="Search by voice"
+              className="grid h-9 w-9 place-items-center rounded-full text-ink-200 transition hover:bg-white/10 hover:text-ink-50 active:scale-90">
+              <Mic size={18} />
             </button>
           )}
           {loading
@@ -719,51 +611,22 @@ export const SearchView = memo(function SearchView() {
         )}
       </div>
 
-      {voiceError && (
-        <div className="flex items-start gap-3 rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-3">
-          <MicOff size={15} className="mt-0.5 shrink-0 text-red-400" />
-          <p className="flex-1 text-sm text-red-300">{voiceError}</p>
-          <button
-            onClick={() => setVoiceError(null)}
-            aria-label="Dismiss error"
-            className="shrink-0 rounded-full p-0.5 text-red-400 transition-colors hover:text-red-200"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
+      {/* ── Voice search ── */}
+      {voiceOpen && <VoiceSearch onResult={onVoiceResult} onClose={closeVoice} />}
 
-      {/* ── Voice listening modal ── */}
-      {voiceListening && (
-        <Portal>
-        <div onClick={toggleVoiceSearch}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-          <div onClick={e => e.stopPropagation()}
-            className="flex w-[88%] max-w-sm flex-col items-center gap-6 rounded-3xl
-              border border-brand-400/20 bg-gradient-to-b from-brand-500/10 to-ink-900/50
-              p-6 sm:p-8 shadow-2xl">
-            <div className="flex items-end justify-center gap-1 h-16">
-              {Array.from({ length: 12 }).map((_, i) => (
-                <div key={i} className="w-1 rounded-full bg-gradient-to-t from-brand-400 to-brand-300"
-                  style={{ height: `${20 + Math.sin(i * 0.5) * 20}px`, animation: `wave-motion 0.8s ease-in-out ${i * 0.05}s infinite` }} />
-              ))}
-            </div>
-            <div className="text-center">
-              <p className="font-display text-2xl font-bold text-ink-50">Listening…</p>
-              <p className="mt-2 text-sm text-ink-300">Speak a song or artist name</p>
-            </div>
-            {interimTranscript && (
-              <div className="w-full rounded-2xl border border-brand-400/30 bg-white/[0.03] p-4 backdrop-blur-xl">
-                <p className="text-sm text-brand-200">{interimTranscript}</p>
-              </div>
-            )}
-            <button onClick={toggleVoiceSearch}
-              className="mt-4 w-full rounded-xl bg-brand-400 py-2.5 text-sm font-semibold text-ink-950 transition-all hover:scale-105 active:scale-95">
-              Stop Listening
-            </button>
+      {/* What was sung — shown instead of the long line in the box */}
+      {voiceActive && (
+        <div className="flex items-center gap-3 rounded-2xl border border-brand-400/20 bg-brand-500/[0.08] py-2.5 pl-3 pr-2 animate-fade-in">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-400/20 text-brand-300"><Mic size={15} /></span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-brand-300/90">You sang</p>
+            <p className="truncate text-sm font-medium text-ink-100">“{voiceLabel}”</p>
           </div>
+          <button onClick={openVoice} aria-label="Sing again"
+            className="shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold text-ink-200 transition hover:bg-white/10">Try again</button>
+          <button onClick={clearQuery} aria-label="Clear"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ink-300 transition hover:bg-white/10 hover:text-ink-50"><X size={16} /></button>
         </div>
-        </Portal>
       )}
 
       {/* ── Browse (no query) ── */}
