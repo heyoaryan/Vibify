@@ -20,7 +20,11 @@ type NativeEvent =
   | ({ kind: 'status' } & NativeStatus)
   | { kind: 'ended' }
   | { kind: 'error'; message?: string }
-  | { kind: 'remote'; action: 'next' | 'previous' };
+  | { kind: 'remote'; action: 'next' | 'previous' }
+  // The native player moved to another song by itself (song ended → next item,
+  // or lock-screen / notification / headphone next & previous). `src` is the
+  // song it is playing now; the website follows it to that exact song.
+  | { kind: 'track'; src: string; natural?: boolean; dir?: number };
 
 declare global {
   interface Window {
@@ -41,9 +45,16 @@ export type LockScreenMeta = { title: string; artist: string; album?: string; ar
 
 let _meta: LockScreenMeta | null = null;
 let _queue: { srcs: string[]; index: number } = { srcs: [], index: 0 };
-const QUEUE_WINDOW_BACK = 50;
-const QUEUE_MAX = 200;
-let _remote: { next?: () => void; previous?: () => void } = {};
+let _start = -1;          // where the window sent to the app starts in the full queue
+const QUEUE_BACK = 20;    // songs kept before the current one
+const QUEUE_SLACK = 60;   // the window start only moves after this many songs (no reload every song)
+const QUEUE_MAX = 150;
+type RemoteHandlers = {
+  next?: () => void;
+  previous?: () => void;
+  track?: (src: string, natural: boolean, dir: number) => void;
+};
+let _remote: RemoteHandlers = {};
 
 /** Song info for the lock screen / notification. */
 export function setNativeMetadata(meta: LockScreenMeta | null) {
@@ -57,12 +68,32 @@ export function setNativeMetadata(meta: LockScreenMeta | null) {
  * lock screen shows the right song's time. Sent as a window around `index`.
  */
 export function setNativeQueue(srcs: string[], index: number) {
-  const start = Math.max(0, index - QUEUE_WINDOW_BACK);
-  const win = srcs.slice(start, start + QUEUE_MAX);
-  const next = { srcs: win, index: index - start };
+  if (!srcs.length || index < 0 || index >= srcs.length) {
+    _queue = { srcs: [], index: 0 };
+    _start = -1;
+    return;
+  }
+  // Only songs whose URL is known go to the native player, as one unbroken run
+  // around the current song: the player never moves onto a song it can't play.
+  const ok = (k: number) => k === index || !!srcs[k];
+  let lo = index;
+  // keep the old start while it's still usable so the list isn't rebuilt every song
+  if (_start >= 0 && _start <= index && index - _start <= QUEUE_SLACK) {
+    let k = index;
+    while (k > _start && ok(k - 1)) k--;
+    if (k === _start) lo = _start;
+  }
+  if (lo === index) while (lo > 0 && index - lo < QUEUE_BACK && ok(lo - 1)) lo--;
+  let hi = index;
+  while (hi + 1 < srcs.length && hi + 1 - lo < QUEUE_MAX && ok(hi + 1)) hi++;
+  _start = lo;
+  const next = { srcs: srcs.slice(lo, hi + 1), index: index - lo };
   const changed = next.index !== _queue.index || next.srcs.length !== _queue.srcs.length || next.srcs.some((u, i) => u !== _queue.srcs[i]);
   _queue = next;
-  if (changed && NativeAudio.active?.src) send({ cmd: 'queue', queue: queueWith(NativeAudio.active.src), index: _queue.index });
+  // Only while the song being played is the one at `index` — when the song is
+  // changing, the play command that follows carries the new queue itself.
+  const active = NativeAudio.active?.src;
+  if (changed && active && active === srcs[index]) send({ cmd: 'queue', queue: queueWith(active), index: _queue.index });
 }
 
 /** The queue with the current slot set to the URL actually being played. */
@@ -70,13 +101,11 @@ function queueWith(currentSrc: string): string[] {
   const q = _queue.srcs.length ? [..._queue.srcs] : [currentSrc];
   const i = _queue.srcs.length ? _queue.index : 0;
   q[i] = currentSrc;
-  // Songs whose URL isn't known yet: a stable placeholder per slot keeps the
-  // indexes lined up without making the list look "changed" on every song
-  return q.map((u, k) => u || `https://vibify.invalid/pending/${k}`);
+  return q;
 }
 
 /** What to do when next / previous is pressed on the lock screen or notification. */
-export function onNativeRemote(handlers: { next?: () => void; previous?: () => void }) {
+export function onNativeRemote(handlers: RemoteHandlers) {
   _remote = handlers;
 }
 
@@ -230,6 +259,11 @@ if (typeof window !== 'undefined') {
   let lastRemote = 0;
   let lastEnded = 0;
   window.__vibifyNativeAudio = (e: NativeEvent) => {
+    if (e.kind === 'track') {
+      // absolute ("now playing X"), so a repeated report can never skip twice
+      if (e.src) _remote.track?.(e.src, !!e.natural, e.dir ?? 1);
+      return;
+    }
     if (e.kind === 'remote') {
       // one press = one skip, even if the native side reports it twice
       if (Date.now() - lastRemote < 700) return;

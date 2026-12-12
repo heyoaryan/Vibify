@@ -29,7 +29,11 @@ export type NativeAudioEvent =
   | { kind: 'status'; currentTime: number; duration: number; playing: boolean; isBuffering: boolean }
   | { kind: 'ended' }
   | { kind: 'error'; message?: string }
-  | { kind: 'remote'; action: 'next' | 'previous' };
+  | { kind: 'remote'; action: 'next' | 'previous' }
+  // "now playing src" — sent when the player moved by itself (song ended → next
+  // item, or lock-screen / notification / headphone buttons). Absolute, so the
+  // website goes to that exact song and a repeated report can't skip twice.
+  | { kind: 'track'; src: string; natural: boolean; dir: number };
 
 const LOCK_OPTIONS = { showNextTrack: true, showPreviousTrack: true };
 
@@ -50,6 +54,7 @@ export class NativeAudioController {
   private endedSentAt = 0;
   /** After we load/skip, ignore stray track changes until the player reaches our target. */
   private settleUntil = 0;
+  private reconcileTimer: ReturnType<typeof setTimeout> | null = null;
   /** Last known position of the playing item — tells a natural song end from a skip. */
   private lastTime = 0;
   private lastDuration = 0;
@@ -89,21 +94,36 @@ export class NativeAudioController {
       const wasNearEnd = this.lastDuration > 0 && this.lastTime >= this.lastDuration - 2.5;
       this.lastTime = 0;
       this.lastDuration = 0;
-      if (currentIndex === this.index) { this.settleUntil = 0; return; } // the change we asked for
-      // stray transitions while clearing / adding / skipping (e.g. to index 0)
-      if (Date.now() < this.settleUntil) return;
-      this.index = currentIndex;
-      if (Date.now() - this.finishedAt < 2500) return;
-      if (wasNearEnd && currentIndex === previousIndex + 1) {
-        // the song finished and the player moved on by itself → let the website apply
-        // its own rules (repeat one, shuffle…) exactly like a normal song end
-        this.sendEnded();
-      } else {
-        // the lock screen / notification / headphone button
-        this.emit({ kind: 'remote', action: currentIndex > previousIndex ? 'next' : 'previous' });
+      if (currentIndex === this.index) return; // the change we asked for
+      if (Date.now() < this.settleUntil) {
+        // stray transitions while we clear / add / skip (e.g. to index 0). Check
+        // once things settle, in case a real button press happened meanwhile.
+        this.scheduleReconcile();
+        return;
       }
+      this.follow(currentIndex, wasNearEnd && currentIndex === previousIndex + 1, currentIndex > previousIndex ? 1 : -1);
     });
     this.subs.push(statusSub as unknown as { remove: () => void }, trackSub as unknown as { remove: () => void });
+  }
+
+  /** Tell the website which song the player is on now. */
+  private follow(i: number, natural: boolean, dir: number) {
+    this.index = i;
+    if (Date.now() - this.finishedAt < 2500) return;
+    const src = this.sources[i];
+    if (src) this.emit({ kind: 'track', src, natural, dir });
+  }
+
+  private scheduleReconcile() {
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
+    this.reconcileTimer = setTimeout(() => {
+      this.reconcileTimer = null;
+      const pl = this.playlist;
+      if (!pl) return;
+      if (Date.now() < this.settleUntil) { this.scheduleReconcile(); return; }
+      const i = pl.currentIndex;
+      if (i >= 0 && i !== this.index) this.follow(i, false, i > this.index ? 1 : -1);
+    }, Math.max(50, this.settleUntil - Date.now() + 100));
   }
 
   private sendEnded() {
@@ -117,7 +137,7 @@ export class NativeAudioController {
     const pl = this.playlist;
     if (!pl) return;
     this.index = index; // set first so the resulting trackChanged is recognised as ours
-    this.settleUntil = Date.now() + 3000;
+    this.settleUntil = Date.now() + 2000;
     pl.clear();
     queue.forEach(uri => pl.add({ uri }));
     this.sources = [...queue];
@@ -133,7 +153,7 @@ export class NativeAudioController {
     this.index = index;
     // Already on it (e.g. the lock screen moved there first): don't restart the song
     if (pl.currentIndex === index) return;
-    this.settleUntil = Date.now() + 3000;
+    this.settleUntil = Date.now() + 1500;
     pl.skipTo(index);
   }
 
@@ -222,6 +242,7 @@ export class NativeAudioController {
   }
 
   destroy() {
+    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
     this.subs.forEach(s => { try { s.remove(); } catch { /* ignore */ } });
     try { this.playlist?.destroy(); } catch { /* ignore */ }
     this.playlist = null;

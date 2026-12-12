@@ -1252,8 +1252,36 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Native app: lock-screen / notification next & previous drive the queue
   useEffect(() => {
     if (!hasNativeAudio()) return;
-    onNativeRemote({ next, previous: prev });
-  }, [next, prev]);
+    onNativeRemote({
+      next,
+      previous: prev,
+      // The native player is already playing `src`: follow it to that exact
+      // song (absolute, so a repeated report can't skip twice).
+      track: (src, natural, dir) => {
+        const q = queueRef.current;
+        const idx = indexRef.current;
+        if (q[idx]?.src === src) return;          // already there
+        if (natural && repeatRef.current === 'one') { advanceIndex(); return; }
+        let j = -1;
+        for (let d = 1; d < q.length && j < 0; d++) {
+          const a = dir >= 0 ? idx + d : idx - d;  // look the way it moved first
+          const b = dir >= 0 ? idx - d : idx + d;
+          if (q[a]?.src === src) j = a;
+          else if (q[b]?.src === src) j = b;
+        }
+        if (j < 0) {
+          // not in our queue any more (it changed meanwhile): do a normal step
+          if (natural) { advanceIndex(); return; }
+          if (dir >= 0) { next(); return; }
+          j = Math.max(0, idx - 1);
+        }
+        clearRetryState();
+        clearCrossfadeState();
+        setIndex(j);
+        setIsPlaying(true);
+      },
+    });
+  }, [next, prev, advanceIndex, clearRetryState, clearCrossfadeState]);
 
   // Stable player value — does NOT include position/duration so it only
   // changes when a song actually changes, not every animation frame.
