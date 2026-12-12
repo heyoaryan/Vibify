@@ -1,5 +1,14 @@
-import { Bell, Lock, Moon, Music, Shield, Wifi, Zap } from 'lucide-react';
+import {
+  Bell, ChevronRight, FileText, Gauge, Headphones, History, Lock, LogOut, Music, Repeat2, Shield,
+  Sparkles, Trash2, Wifi, Zap, MonitorSmartphone,
+} from 'lucide-react';
 import { memo, useState } from 'react';
+import { signOut, signOutEverywhere, useCurrentUser } from '../auth';
+import { useNav } from '../nav';
+import { clearSearchCache } from '../searchCache';
+import { clearLyricsCache } from '../lyricsApi';
+import { toast } from '../toast';
+import { TermsModal, PrivacyModal } from '../components/LegalModal';
 import { useSettings, type AudioQuality } from '../settings';
 import { NoticeModal } from '../components/NoticeModal';
 import { VibifyLogo } from '../components/VibifyLogo';
@@ -67,46 +76,17 @@ function SectionCard({ title, children }: { title: string; children: React.React
   );
 }
 
-// ── Quality chip selector ─────────────────────────────────────────────────────
-function QualitySelector({ value, onChange }: { value: AudioQuality; onChange: (q: AudioQuality) => void }) {
-  const options: { q: AudioQuality; label: string }[] = [
-    { q: '96',  label: '96' },
-    { q: '160', label: '160' },
-    { q: '320', label: '320' },
-  ];
+// ── Segmented control ─────────────────────────────────────────────────────────
+function Segmented<T extends string | number>({ value, options, onChange }: {
+  value: T; options: { v: T; label: string }[]; onChange: (v: T) => void;
+}) {
   return (
-    <div className="flex items-center gap-1">
-      {options.map(({ q, label }) => (
-        <button
-          key={q}
-          onClick={() => onChange(q)}
-          className={`rounded-full px-2.5 py-1 text-xs font-semibold transition-colors
-            ${value === q
-              ? 'bg-brand-400 text-ink-950'
-              : 'bg-ink-700 text-ink-300 hover:bg-ink-600 hover:text-ink-50'}`}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-// ── Crossfade selector ────────────────────────────────────────────────────────
-function CrossfadeSelector({ value, onChange }: { value: number; onChange: (n: number) => void }) {
-  const options = [0, 2, 4, 6] as const;
-  return (
-    <div className="flex items-center gap-1">
-      {options.map(n => (
-        <button
-          key={n}
-          onClick={() => onChange(n)}
-          className={`rounded-full px-2.5 py-1 text-xs font-semibold transition-colors
-            ${value === n
-              ? 'bg-brand-400 text-ink-950'
-              : 'bg-ink-700 text-ink-300 hover:bg-ink-600 hover:text-ink-50'}`}
-        >
-          {n === 0 ? 'Off' : `${n}s`}
+    <div className="flex rounded-xl bg-black/30 p-1">
+      {options.map(o => (
+        <button key={String(o.v)} onClick={() => onChange(o.v)}
+          className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm ${
+            value === o.v ? 'bg-white text-ink-950 shadow' : 'text-ink-300 hover:text-ink-50'}`}>
+          {o.label}
         </button>
       ))}
     </div>
@@ -116,18 +96,16 @@ function CrossfadeSelector({ value, onChange }: { value: number; onChange: (n: n
 // ── Main ─────────────────────────────────────────────────────────────────────
 export const SettingsView = memo(function SettingsView() {
   const [settings, update] = useSettings();
+  const user = useCurrentUser();
+  const { navigate } = useNav();
   const [notifModal, setNotifModal] = useState(false);
+  const [legal, setLegal] = useState<'terms' | 'privacy' | null>(null);
+  const [confirm, setConfirm] = useState<'signout' | 'everywhere' | null>(null);
 
   // Notifications require browser permission
   const handleNotifications = async (enabled: boolean) => {
-    if (!enabled) {
-      update({ notifications: false });
-      return;
-    }
-    if (!('Notification' in window)) {
-      setNotifModal(true);
-      return;
-    }
+    if (!enabled) { update({ notifications: false }); return; }
+    if (!('Notification' in window)) { setNotifModal(true); return; }
     const permission = await Notification.requestPermission();
     if (permission === 'granted') {
       update({ notifications: true });
@@ -138,146 +116,172 @@ export const SettingsView = memo(function SettingsView() {
     }
   };
 
+  const clearHistory = () => {
+    try { localStorage.removeItem('vibify-recent-searches'); } catch { /* ignore */ }
+    toast('Search history cleared');
+  };
+  const clearCache = async () => {
+    await clearSearchCache().catch(() => {});
+    clearLyricsCache();
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(k => k.startsWith('vibify')).map(k => caches.delete(k)));
+    }
+    toast('Cache cleared');
+  };
+
   return (
-    <div className="animate-fade-in space-y-6 px-4 pb-12 lg:px-8">
+    <div className="animate-fade-in mx-auto w-full max-w-3xl space-y-6 px-4 pb-12 lg:px-8">
+
+      {/* ── Profile summary ── */}
+      <button onClick={() => navigate({ name: 'account' })}
+        className="flex w-full items-center gap-4 rounded-3xl border border-white/[0.06] bg-gradient-to-br from-brand-500/15 via-white/[0.03] to-transparent p-4 text-left transition hover:border-white/15 sm:p-5">
+        {user.avatar
+          ? <img src={user.avatar} alt="" referrerPolicy="no-referrer" className="h-14 w-14 rounded-full object-cover" />
+          : <span className="grid h-14 w-14 place-items-center rounded-full bg-gradient-to-br from-brand-400 to-accent-500 text-xl font-bold text-ink-950">{user.name.charAt(0).toUpperCase()}</span>}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-display text-lg font-bold text-ink-50">{user.name}</span>
+          <span className="block truncate text-sm text-ink-400">{user.email}</span>
+        </span>
+        <span className="hidden text-xs font-semibold text-ink-300 sm:block">View profile</span>
+        <ChevronRight size={18} className="text-ink-400" />
+      </button>
 
       {/* ── Playback ── */}
       <SectionCard title="Playback">
-        <SettingRow
-          icon={Music} hue={180}
-          label="Audio quality"
-          description={settings.dataSaver ? 'Overridden by Data Saver (96 kbps)' : `Streaming at ${settings.audioQuality} kbps`}
-          right={
-            <QualitySelector
-              value={settings.audioQuality}
-              onChange={q => update({ audioQuality: q })}
-            />
-          }
-        />
-        <SettingRow
-          icon={Zap} hue={260}
-          label="Autoplay"
-          description="Keep playing similar songs when queue ends"
-          right={<Toggle enabled={settings.autoPlay} onChange={v => update({ autoPlay: v })} />}
-        />
-        <SettingRow
-          icon={Music} hue={210}
-          label="Crossfade"
-          description={settings.crossfadeSecs === 0 ? 'Disabled' : `${settings.crossfadeSecs}s fade between songs`}
-          right={
-            <CrossfadeSelector
-              value={settings.crossfadeSecs}
-              onChange={n => update({ crossfadeSecs: n })}
-            />
-          }
-        />
-        <SettingRow
-          icon={Zap} hue={280}
-          label="Sound enhancement"
-          description="Bass boost and audio compression for richer sound"
-          right={<Toggle enabled={settings.audioEnhancement} onChange={v => update({ audioEnhancement: v })} />}
-        />
+        <div className="space-y-3 px-4 py-4">
+          <div className="flex items-center gap-4">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-white" style={{ background: 'linear-gradient(135deg, hsl(180 60% 38%), hsl(210 55% 28%))' }}><Headphones size={17} /></div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-ink-50">Audio quality</p>
+              <p className="mt-0.5 text-xs text-ink-400">{settings.dataSaver ? 'Data saver is on — streaming at 96 kbps' : `Streaming at ${settings.audioQuality} kbps`}</p>
+            </div>
+          </div>
+          <Segmented value={settings.audioQuality} onChange={(q: AudioQuality) => update({ audioQuality: q })}
+            options={[{ v: '96', label: 'Normal' }, { v: '160', label: 'High' }, { v: '320', label: 'Very high' }]} />
+        </div>
+        <div className="space-y-3 px-4 py-4">
+          <div className="flex items-center gap-4">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-white" style={{ background: 'linear-gradient(135deg, hsl(210 60% 38%), hsl(240 55% 28%))' }}><Repeat2 size={17} /></div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-ink-50">Crossfade</p>
+              <p className="mt-0.5 text-xs text-ink-400">{settings.crossfadeSecs === 0 ? 'Off — songs change instantly' : `${settings.crossfadeSecs}s blend between songs`}</p>
+            </div>
+            <span className="w-10 text-right text-sm font-semibold tabular-nums text-ink-100">{settings.crossfadeSecs}s</span>
+          </div>
+          <input type="range" min={0} max={12} step={1} value={settings.crossfadeSecs} aria-label="Crossfade seconds"
+            onChange={(e) => update({ crossfadeSecs: Number(e.target.value) })}
+            className="w-full accent-brand-400" />
+        </div>
+        <SettingRow icon={Zap} hue={260} label="Autoplay" description="Keep playing similar songs when the queue ends"
+          right={<Toggle enabled={settings.autoPlay} onChange={v => update({ autoPlay: v })} />} />
+        <SettingRow icon={Sparkles} hue={290} label="Sound enhancement" description="Richer bass and balanced loudness"
+          right={<Toggle enabled={settings.audioEnhancement} onChange={v => update({ audioEnhancement: v })} />} />
       </SectionCard>
 
-      {/* ── Appearance ── */}
-      <SectionCard title="Appearance">
-        <SettingRow
-          icon={Moon} hue={270}
-          label="Dark mode"
-          description="Vibify uses dark theme only"
-          right={
-            <span className="rounded-full bg-brand-500/20 px-2.5 py-1 text-xs font-semibold text-brand-300">
-              Always on
-            </span>
-          }
-        />
-      </SectionCard>
-
-      {/* ── Data & Network ── */}
-      <SectionCard title="Data & Network">
-        <SettingRow
-          icon={Wifi} hue={150}
-          label="Data saver"
-          description="Caps streaming to 96 kbps on mobile data"
-          right={<Toggle enabled={settings.dataSaver} onChange={v => update({ dataSaver: v })} />}
-        />
+      {/* ── Data & storage ── */}
+      <SectionCard title="Data & storage">
+        <SettingRow icon={Wifi} hue={150} label="Data saver" description="Stream at 96 kbps to save mobile data"
+          right={<Toggle enabled={settings.dataSaver} onChange={v => update({ dataSaver: v })} />} />
+        <button onClick={clearHistory} className="w-full text-left transition hover:bg-white/[0.03]">
+          <SettingRow icon={History} hue={30} label="Clear search history" description="Remove your recent searches from this device"
+            right={<ChevronRight size={16} className="text-ink-500" />} />
+        </button>
+        <button onClick={clearCache} className="w-full text-left transition hover:bg-white/[0.03]">
+          <SettingRow icon={Trash2} hue={0} label="Clear cache" description="Free up space used by saved searches and lyrics"
+            right={<ChevronRight size={16} className="text-ink-500" />} />
+        </button>
       </SectionCard>
 
       {/* ── Notifications ── */}
       <SectionCard title="Notifications">
-        <SettingRow
-          icon={Bell} hue={40}
-          label="Push notifications"
-          description="New releases and recommendations"
-          right={<Toggle enabled={settings.notifications} onChange={handleNotifications} />}
-        />
+        <SettingRow icon={Bell} hue={40} label="Push notifications" description="New releases and recommendations"
+          right={<Toggle enabled={settings.notifications} onChange={handleNotifications} />} />
       </SectionCard>
 
-      {/* ── Privacy ── */}
-      <section>
-        <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-ink-400">Privacy</h2>
-        <div className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03] backdrop-blur-xl">
-          <div className="flex items-start gap-4 px-4 py-5">
-            <div
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white"
-              style={{ background: 'linear-gradient(135deg, hsl(340 60% 38%), hsl(10 55% 28%))' }}
-            >
-              <Shield size={18} />
-            </div>
-            <div className="space-y-2">
-              <p className="text-sm font-semibold text-ink-50">Your data is fully secure</p>
-              <p className="text-xs leading-relaxed text-ink-400">
-                All your personal information and listening history is fully encrypted end-to-end.
-                We never share, sell, or expose your data to third parties. Your privacy is our
-                highest priority — everything stays between you and Vibify.
-              </p>
-              <div className="flex items-center gap-2 pt-1">
-                <Lock size={12} className="text-brand-400" />
-                <span className="text-xs font-medium text-brand-400">End-to-end encrypted</span>
-              </div>
-            </div>
+      {/* ── Account ── */}
+      <SectionCard title="Account">
+        <button onClick={() => setConfirm('everywhere')} className="w-full text-left transition hover:bg-white/[0.03]">
+          <SettingRow icon={MonitorSmartphone} hue={200} label="Sign out everywhere" description="Sign out on all your phones, tablets and browsers"
+            right={<ChevronRight size={16} className="text-ink-500" />} />
+        </button>
+        <button onClick={() => setConfirm('signout')} className="w-full text-left transition hover:bg-red-500/[0.05]">
+          <div className="flex items-center gap-4 px-4 py-3.5">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-red-500/15 text-red-300"><LogOut size={17} /></div>
+            <p className="flex-1 text-sm font-semibold text-red-300">Sign out</p>
+          </div>
+        </button>
+      </SectionCard>
+
+      {/* ── Privacy & legal ── */}
+      <SectionCard title="Privacy & legal">
+        <div className="flex items-start gap-4 px-4 py-4">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-white" style={{ background: 'linear-gradient(135deg, hsl(340 60% 38%), hsl(10 55% 28%))' }}><Shield size={17} /></div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-ink-50">Your data stays yours</p>
+            <p className="mt-1 text-xs leading-relaxed text-ink-400">
+              Your library and listening history are sent over an encrypted connection (HTTPS) and stored in our database only to sync your account across devices. We don't sell your data or share it with advertisers.
+            </p>
+            <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-brand-300"><Lock size={12} /> Secure connection</p>
           </div>
         </div>
-      </section>
+        <button onClick={() => setLegal('terms')} className="w-full text-left transition hover:bg-white/[0.03]">
+          <SettingRow icon={FileText} hue={220} label="Terms of service" right={<ChevronRight size={16} className="text-ink-500" />} />
+        </button>
+        <button onClick={() => setLegal('privacy')} className="w-full text-left transition hover:bg-white/[0.03]">
+          <SettingRow icon={Gauge} hue={160} label="Privacy policy" right={<ChevronRight size={16} className="text-ink-500" />} />
+        </button>
+      </SectionCard>
 
       {/* ── About ── */}
-      <section>
-        <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wider text-ink-400">About</h2>
-        <div className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03] backdrop-blur-xl">
-
-          {/* Logo + name */}
-          <div className="flex flex-col items-center gap-3 border-b border-white/5 px-6 py-8 text-center">
-            <VibifyLogo size={72} className="drop-shadow-[0_0_20px_rgba(10,168,149,0.5)]" />
-            <div>
-              <p className="font-display text-xl font-bold text-ink-50">Vibify</p>
-              <p className="mt-0.5 text-xs text-ink-400">Version 1.2.1</p>
-            </div>
-          </div>
-
-          {/* Developer */}
-          <div className="flex items-center gap-4 px-4 py-4">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-400 to-accent-500 text-xs font-bold text-ink-950">
-              AS
-            </div>
-            <div>
-              <p className="text-xs text-ink-400">Developer</p>
-              <p className="text-sm font-semibold text-ink-50">Aryan Singh Thakur</p>
-            </div>
-          </div>
+      <section className="flex flex-col items-center gap-3 rounded-3xl border border-white/[0.06] bg-white/[0.03] px-6 py-8 text-center">
+        <VibifyLogo size={64} className="drop-shadow-[0_0_20px_rgba(10,168,149,0.5)]" />
+        <div>
+          <p className="font-display text-xl font-bold text-ink-50">Vibify</p>
+          <p className="mt-0.5 text-xs text-ink-400">Version 2.0 · Music for every moment</p>
         </div>
+        <p className="flex items-center gap-1.5 text-xs text-ink-400"><Music size={12} /> Made by Aryan Singh Thakur</p>
       </section>
 
-      {/* Notification permission denied modal */}
-      <NoticeModal
-        open={notifModal}
-        onClose={() => setNotifModal(false)}
-        title="Notifications blocked"
-      >
+      {/* Confirm sign-out */}
+      <NoticeModal open={!!confirm} onClose={() => setConfirm(null)} title={confirm === 'everywhere' ? 'Sign out everywhere?' : 'Sign out?'} hideClose>
+        <div className="space-y-4">
+          <p className="text-sm text-ink-300">
+            {confirm === 'everywhere'
+              ? 'You will be signed out on every device, including this one. Your library stays saved to your account.'
+              : 'Your liked songs, playlists and history stay saved to your account.'}
+          </p>
+          <div className="flex gap-2">
+            <button
+              onClick={async () => {
+                const which = confirm;
+                setConfirm(null);
+                if (which === 'everywhere') {
+                  const { error } = await signOutEverywhere();
+                  if (error) toast(error);
+                } else {
+                  signOut();
+                }
+              }}
+              className="flex-1 rounded-xl bg-red-500/20 px-4 py-2.5 text-sm font-semibold text-red-300 transition hover:bg-red-500/30">
+              Sign out
+            </button>
+            <button onClick={() => setConfirm(null)} className="flex-1 rounded-xl bg-white/[0.07] px-4 py-2.5 text-sm font-semibold text-ink-200 transition hover:bg-white/[0.1]">
+              Cancel
+            </button>
+          </div>
+        </div>
+      </NoticeModal>
+
+      {/* Notification permission denied */}
+      <NoticeModal open={notifModal} onClose={() => setNotifModal(false)} title="Notifications blocked">
         <p className="text-sm text-ink-300">
-          Your browser has blocked notifications for this site. To enable them, open your
-          browser settings and allow notifications for this origin, then try again.
+          Your browser has blocked notifications for this site. Allow notifications for Vibify in your browser settings, then try again.
         </p>
       </NoticeModal>
+
+      {legal === 'terms' && <TermsModal onClose={() => setLegal(null)} />}
+      {legal === 'privacy' && <PrivacyModal onClose={() => setLegal(null)} />}
     </div>
   );
 });

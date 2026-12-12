@@ -140,12 +140,14 @@ export function PrivacyModal({ onClose }: { onClose: () => void }) {
       <P>When you sign in we collect:</P>
       <ul className="mb-3 list-disc pl-5 text-ink-300 space-y-1">
         <li>
-          <strong className="text-ink-200">Account data</strong> — your name, email address, and
-          profile picture provided by Google OAuth or phone authentication.
+          <strong className="text-ink-200">Account data</strong> — your name, email address,
+          profile picture (when you sign in with Google) and a securely hashed password (when you
+          sign up with email).
         </li>
         <li>
-          <strong className="text-ink-200">Usage data</strong> — recently played songs and
-          listening statistics, stored locally on your device.
+          <strong className="text-ink-200">Library &amp; usage data</strong> — liked songs, playlists,
+          recently played songs, total listening time and listening rooms you join, so they sync
+          across your devices.
         </li>
         <li>
           <strong className="text-ink-200">Device data</strong> — browser type, OS, and general
@@ -163,9 +165,10 @@ export function PrivacyModal({ onClose }: { onClose: () => void }) {
 
       <H>3. Data Storage</H>
       <P>
-        Account data is stored securely via Supabase (PostgreSQL) with encryption at rest and in
-        transit. Listening history is stored in your browser's local storage and is never uploaded
-        to our servers without your consent.
+        Your account and library are stored in a managed PostgreSQL database (Neon). Data travels
+        over encrypted HTTPS connections and is encrypted at rest by the hosting provider. A copy
+        of your library is also kept in your browser so the app works offline. You can sign out
+        of all devices from Settings at any time.
       </P>
 
       <H>4. Third-Party Services</H>
