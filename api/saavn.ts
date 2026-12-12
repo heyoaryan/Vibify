@@ -155,8 +155,30 @@ function cache(res: VercelResponse, seconds: number) {
 
 const clamp = (v: string, d: number, min: number, max: number) => Math.min(max, Math.max(min, Number(v) || d));
 
+/**
+ * No third-party branding in anything shown to users: chart / playlist
+ * subtitles like "JioSaavn" become "Vibify". URLs, ids and the internal
+ * `provider` field are left alone.
+ */
+const BRAND_RE = /\b(?:jio\s*)?saavn\b/gi;
+function unbrand(v: unknown, key = ''): unknown {
+  if (typeof v === 'string') {
+    if (key === 'provider' || key === 'id' || v.includes('://') || !/saavn/i.test(v)) return v;
+    return v.replace(BRAND_RE, 'Vibify').replace(/\bVibify(\s+Vibify)+\b/g, 'Vibify');
+  }
+  if (Array.isArray(v)) return v.map(x => unbrand(x));
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) out[k] = unbrand(x, k);
+    return out;
+  }
+  return v;
+}
+
 export default handle(async (req, res) => {
   const action = q(req, 'action');
+  const sendJson = res.json.bind(res);
+  res.json = ((body: unknown) => sendJson(unbrand(body))) as typeof res.json;
 
   switch (action) {
     case 'search': {

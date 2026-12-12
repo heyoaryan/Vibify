@@ -810,7 +810,7 @@ export const SearchView = memo(function SearchView() {
             <div className="mb-3 flex items-end justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">Trending now</h2>
-                <p className="text-xs text-ink-400">Top songs on JioSaavn today</p>
+                <p className="text-xs text-ink-400">Top songs right now</p>
               </div>
               {browseAll.length > 0 && (
                 <button onClick={() => playSongs(browseAll, browseAll[0].id)}

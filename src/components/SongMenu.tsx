@@ -238,8 +238,7 @@ export function SongMenuHost() {
             {showInfo && (
               <dl className="mx-3 mb-1 mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-xl bg-white/[0.05] px-4 py-3 text-sm">
                 {([['Title', song.title], ['Artist', song.artist], ['Album', song.album], ['Year', song.year ? String(song.year) : ''],
-                  ['Length', song.duration ? formatTime(song.duration) : ''], ['Language', song.genre],
-                  ['Source', song.provider === 'jamendo' ? 'Jamendo' : 'JioSaavn']] as const)
+                  ['Length', song.duration ? formatTime(song.duration) : ''], ['Language', song.genre]] as const)
                   .filter(([, v]) => v)
                   .map(([k, v]) => (
                     <div key={k} className="contents">
