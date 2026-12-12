@@ -236,3 +236,7 @@ html.lite .lite-hide { display: none !important; }
 }
 .vs-ring { animation: vs-ring 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite; will-change: transform, opacity; }
 @media (prefers-reduced-motion: reduce) { .vs-ring { animation: none; opacity: 0.4; } }
+
+/* In the app: no double-tap zoom, no text-size inflation */
+html.in-app { touch-action: manipulation; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html.in-app body { overscroll-behavior: none; }

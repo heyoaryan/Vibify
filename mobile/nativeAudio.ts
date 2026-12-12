@@ -83,6 +83,7 @@ export class NativeAudioController {
   private metaBySrc = new Map<string, WebMeta>(); // name / artist / art of every queued song
   private shownMeta: WebMeta | null = null;      // what the lock screen shows now
   private lastMetaAt = 0;
+  private lastChangeAt = 0;  // last song change (ours or the player's)
   private subs: Array<{ remove: () => void }> = [];
 
   constructor(private emit: (e: NativeAudioEvent) => void) {}
@@ -107,7 +108,7 @@ export class NativeAudioController {
       if (s.duration > 0) this.lastDuration = s.duration;
       // Status reports keep coming while the phone is locked (JS timers don't),
       // so they drive the delayed work
-      this.flushMeta();
+      this.flushMeta(s.duration > 0 && !s.isBuffering);
       this.reconcile();
       this.emit({
         kind: 'status',
@@ -119,6 +120,7 @@ export class NativeAudioController {
     }));
     const trackSub = pl.addListener('trackChanged', safe(({ currentIndex, previousIndex }) => {
       const wasNearEnd = this.lastDuration > 0 && this.lastTime >= this.lastDuration - 2.5;
+      this.lastChangeAt = Date.now();
       this.lastTime = 0;
       this.lastDuration = 0;
       // Show the new song's name right away from our own list — the website may
@@ -154,20 +156,23 @@ export class NativeAudioController {
    */
   private pushMeta(m: WebMeta | null) {
     if (!m) return;
-    this.meta = m;
-    this.flushMeta();
+    if (!sameMeta(m, this.meta)) this.lastChangeAt = Date.now();
+    this.meta = m; // sent by flushMeta once the song has settled
   }
 
   /**
    * Send the wanted name / art to the lock screen if it isn't showing yet.
-   * At most one update per 400 ms; anything newer waits for the next player
-   * status report (every 500 ms, also while the phone is locked — JS timers
-   * are paused then, which is why the name used to get stuck).
+   * Only from a player status report (every 500 ms — they keep coming while
+   * the phone is locked, JS timers don't) and only once the song change is
+   * over: updating the media session in the middle of a track change crashed
+   * the app and lost the lock-screen timeline.
    */
-  private flushMeta() {
+  private flushMeta(settled: boolean) {
     const want = this.meta;
     if (!want || !this.lockScreenActive || !this.playlist || sameMeta(want, this.shownMeta)) return;
-    if (Date.now() - this.lastMetaAt < 400) return;
+    const quiet = Date.now() - this.lastChangeAt;
+    if (quiet < 700 || (!settled && quiet < 4000)) return;
+    if (Date.now() - this.lastMetaAt < 1000) return;
     this.lastMetaAt = Date.now();
     this.shownMeta = want;
     this.playlist.updateLockScreenMetadata(toMeta(want));
@@ -285,6 +290,7 @@ export class NativeAudioController {
           } else {
             this.syncQueue(queue, index, songChanging, at);
           }
+          if (songChanging) this.lastChangeAt = Date.now();
           if (!songChanging && at > 0 && Math.abs((pl.currentTime || 0) - at) > 2) pl.seekTo(at).catch(() => {});
           pl.play();
           this.activateLockScreen();

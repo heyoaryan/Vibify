@@ -210,6 +210,8 @@ export default function App() {
             contentInsetAdjustmentBehavior="never"
             setSupportMultipleWindows={false}
             textZoom={100}
+            setBuiltInZoomControls={false}
+            setDisplayZoomControls={false}
             pullToRefreshEnabled={false}
             startInLoadingState
             renderLoading={() => (
