@@ -5,7 +5,7 @@ import { useNav } from '../nav';
 import { Artwork } from '../components/Artwork';
 import { PlaylistCover, SongMoreButton } from '../components/SongMenu';
 import { deletePlaylist, fetchPlaylist, removeFromPlaylist, renamePlaylist, usePlaylists, type UserPlaylist } from '../playlists';
-import { formatTime, shuffleArray } from '../lib';
+import { formatTime, imgSize, shuffleArray } from '../lib';
 import { toast } from '../toast';
 import type { Song } from '../types';
 
@@ -78,7 +78,7 @@ export const PlaylistView = memo(function PlaylistView({ id }: { id: string }) {
       {/* Hero */}
       <div className="relative overflow-hidden px-4 pb-6 pt-6 lg:px-8">
         {covers[0] && (
-          <img src={covers[0]} alt="" aria-hidden className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-35 blur-3xl" />
+          <img src={imgSize(covers[0], 50)} alt="" aria-hidden className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-35 blur-3xl" />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-transparent to-ink-950" />
         <div className="relative flex flex-col items-center gap-5 md:flex-row md:items-end">

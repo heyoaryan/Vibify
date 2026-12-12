@@ -40,12 +40,12 @@ export type View =
   | { name: 'home' }
   | { name: 'search' }
   | { name: 'library' }
+  | { name: 'playlists' }
   | { name: 'playlist'; id: string }
   | { name: 'collection'; kind: 'album' | 'playlist' | 'artist'; id: string; title?: string }
   | { name: 'room' }
   | { name: 'nowplaying' }
   | { name: 'account' }
-  | { name: 'settings' }
-  | { name: 'premium' };
+  | { name: 'settings' };
 
-export type NavSection = 'home' | 'search' | 'library' | 'room';
+export type NavSection = 'home' | 'search' | 'library' | 'playlists' | 'room';

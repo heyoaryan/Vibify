@@ -1,5 +1,5 @@
 import { memo, useState } from 'react';
-import { gradientStyle } from '../lib';
+import { gradientStyle, imgSize } from '../lib';
 
 type ArtworkProps = {
   title: string;
@@ -10,6 +10,8 @@ type ArtworkProps = {
   className?: string;
   variant?: 'album' | 'wave' | 'vinyl';
   rounded?: string;
+  /** Use the full 500×500 image (big covers). Thumbnails load the 150×150 one. */
+  hiRes?: boolean;
 };
 
 /**
@@ -29,6 +31,7 @@ export const Artwork = memo(function Artwork({
   className = '',
   variant = 'album',
   rounded = 'rounded-md',
+  hiRes = false,
 }: ArtworkProps) {
   const [imgError, setImgError] = useState(false);
 
@@ -41,7 +44,7 @@ export const Artwork = memo(function Artwork({
     return (
       <div className={`relative overflow-hidden contain-content ${rounded} ${className}`}>
         <img
-          src={imageUrl}
+          src={hiRes ? imageUrl : imgSize(imageUrl, 150)}
           alt={title}
           onError={() => setImgError(true)}
           className="h-full w-full object-cover transform-gpu"

@@ -13,12 +13,12 @@ export function TopBar() {
     view.name === 'home'     ? 'Home'
     : view.name === 'search'   ? 'Search'
     : view.name === 'library'  ? 'Library'
+    : view.name === 'playlists' ? 'Playlists'
     : view.name === 'playlist' ? 'Playlist'
     : view.name === 'collection' ? (view.kind === 'artist' ? 'Artist' : view.kind === 'album' ? 'Album' : 'Playlist')
     : view.name === 'room'     ? 'Room'
     : view.name === 'account'  ? 'Account'
     : view.name === 'settings' ? 'Settings'
-    : view.name === 'premium'  ? 'Premium'
     : 'Now Playing';
 
   useEffect(() => {

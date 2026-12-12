@@ -1,4 +1,4 @@
-import { Home, Library, Search, Settings, Users } from 'lucide-react';
+import { Home, Library, ListMusic, Search, Settings, Users } from 'lucide-react';
 import { useCurrentUser } from '../auth';
 import { UserAvatar } from './UserAvatar';
 import { VibifyLogo } from './VibifyLogo';
@@ -9,6 +9,7 @@ const navItems: { id: NavSection; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'search', label: 'Search', icon: Search },
   { id: 'library', label: 'Library', icon: Library },
+  { id: 'playlists', label: 'Playlists', icon: ListMusic },
 ];
 
 export function IconRail({
@@ -22,10 +23,10 @@ export function IconRail({
   const user = useCurrentUser();
 
   const activeSection: NavSection =
-    view.name === 'home' || view.name === 'search' || view.name === 'library' || view.name === 'room'
+    view.name === 'home' || view.name === 'search' || view.name === 'library' || view.name === 'playlists' || view.name === 'room'
       ? view.name
       : view.name === 'playlist'
-        ? 'library'
+        ? 'playlists'
         : 'home';
 
   const handleNav = (id: NavSection) => {

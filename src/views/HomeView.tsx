@@ -302,7 +302,7 @@ export const HomeView = memo(function HomeView() {
                   <div className="relative aspect-square w-full overflow-hidden rounded-2xl">
                     <Artwork title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl}
                       className="h-full w-full transition-transform duration-300 group-hover:scale-105"
-                      rounded="rounded-2xl" />
+                      rounded="rounded-2xl" hiRes />
                     {/* play overlay */}
                     <div className={`absolute inset-0 flex items-center justify-center rounded-2xl transition-all duration-200
                       ${isThisPlaying ? 'bg-black/40' : 'bg-black/0 group-hover:bg-black/35'}`}>
@@ -409,7 +409,7 @@ export const HomeView = memo(function HomeView() {
                       {/* Song's own image — imageUrl is unique per song from JioSaavn */}
                       <Artwork
                         title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl}
-                        className="w-full aspect-square shadow-lg" rounded="rounded-xl"
+                        className="w-full aspect-square shadow-lg" rounded="rounded-xl" hiRes
                       />
                       <span className="absolute bottom-2 right-2 grid h-8 w-8 translate-y-2 place-items-center
                         rounded-full bg-brand-400 text-ink-950 opacity-0 shadow-glow transition-all duration-300
@@ -470,7 +470,7 @@ export const HomeView = memo(function HomeView() {
                   <div className="relative aspect-square w-full overflow-hidden rounded-2xl">
                     <Artwork title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl}
                       className="h-full w-full transition-transform duration-300 group-hover:scale-105"
-                      rounded="rounded-2xl" />
+                      rounded="rounded-2xl" hiRes />
                     <div className="absolute inset-0 flex items-center justify-center rounded-2xl bg-black/0 group-hover:bg-black/35 transition-all duration-200">
                       <span className="grid h-10 w-10 place-items-center rounded-full bg-white/90 text-ink-950
                         opacity-0 shadow-lg transition-all duration-200 group-hover:opacity-100 scale-75 group-hover:scale-100">

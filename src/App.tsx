@@ -21,13 +21,13 @@ import { loadHistoryFromServer } from './history';
 const HomeView       = lazy(() => import('./views/HomeView').then(m => ({ default: m.HomeView })));
 const SearchView     = lazy(() => import('./views/SearchView').then(m => ({ default: m.SearchView })));
 const LibraryView    = lazy(() => import('./views/LibraryView').then(m => ({ default: m.LibraryView })));
+const PlaylistsView  = lazy(() => import('./views/PlaylistsView').then(m => ({ default: m.PlaylistsView })));
 const CollectionView = lazy(() => import('./views/CollectionView').then(m => ({ default: m.CollectionView })));
 const PlaylistView   = lazy(() => import('./views/PlaylistView').then(m => ({ default: m.PlaylistView })));
 const RoomView       = lazy(() => import('./views/RoomView').then(m => ({ default: m.RoomView })));
 const NowPlayingView = lazy(() => import('./views/NowPlayingView').then(m => ({ default: m.NowPlayingView })));
 const AccountView    = lazy(() => import('./views/AccountView').then(m => ({ default: m.AccountView })));
 const SettingsView   = lazy(() => import('./views/SettingsView').then(m => ({ default: m.SettingsView })));
-const PremiumView    = lazy(() => import('./views/PremiumView').then(m => ({ default: m.PremiumView })));
 const LoginView      = lazy(() => import('./views/LoginView').then(m => ({ default: m.LoginView })));
 
 // Minimal inline fallback — just a dark screen, no spinner flash for fast loads
@@ -59,12 +59,12 @@ function ViewRouter({ onNavigate }: { onNavigate: () => void }) {
       case 'home':     return <HomeView />;
       case 'search':   return <SearchView />;
       case 'library':  return <LibraryView />;
+      case 'playlists': return <PlaylistsView />;
       case 'playlist': return <PlaylistView id={view.id} />;
       case 'collection': return <CollectionView key={`${view.kind}:${view.id}`} kind={view.kind} id={view.id} title={view.title} />;
       case 'room':     return <RoomView />;
       case 'account':  return <AccountView />;
       case 'settings': return <SettingsView />;
-      case 'premium':  return <PremiumView />;
       default:         return <HomeView />;
     }
   })();

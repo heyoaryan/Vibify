@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Edit3, Headphones, Heart, Loader2, Mic2, Music2, Settings, Star, X } from 'lucide-react';
+import { Check, ChevronRight, Edit3, Headphones, Heart, Loader2, Mic2, Music2, Settings, X } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import { useCurrentUser, signOut, updateProfileName } from '../auth';
 import { useRecentlyPlayed, useListenStats, type RecentPlay } from '../history';
@@ -38,7 +38,6 @@ export const AccountView = memo(function AccountView() {
   const user = useCurrentUser();
   const recentPlays = useRecentlyPlayed();
   const listenStats = useListenStats();
-  const [showPremiumModal, setShowPremiumModal] = useState(false);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
 
   const { likedSongs } = useLikes();
@@ -85,24 +84,6 @@ export const AccountView = memo(function AccountView() {
   // Avatar initials from name or phone
   const initial = user.name.charAt(0).toUpperCase() || '?';
 
-  function PremiumButton() {
-    return (
-      <button
-        onClick={() => setShowPremiumModal(true)}
-        className="flex w-full items-center justify-between rounded-2xl border border-white/5 bg-white/[0.03]
-          px-4 py-3.5 text-left text-xs font-medium text-ink-100 backdrop-blur-xl transition-colors
-          hover:bg-white/[0.06] sm:px-5 sm:py-4 sm:text-sm"
-      >
-        <span className="flex items-center gap-2">
-          <Star size={14} className="text-brand-400" />
-          Upgrade to Premium
-        </span>
-        <span className="rounded-full bg-brand-500/20 px-2.5 py-1 text-xs font-semibold text-brand-300">
-          Soon
-        </span>
-      </button>
-    );
-  }
 
   return (
     <div className="animate-fade-in space-y-6 px-3 pb-12 sm:space-y-8 sm:px-5 lg:px-8">
@@ -171,10 +152,6 @@ export const AccountView = memo(function AccountView() {
             {user.phone && !user.email && (
               <p className="mt-0.5 text-xs text-ink-300 sm:text-sm">{user.phone}</p>
             )}
-            <span className="mt-2 inline-block rounded-full bg-brand-500/20 px-2.5 py-0.5
-              text-xs font-semibold text-brand-300">
-              Free plan
-            </span>
           </div>
         </div>
       </section>
@@ -290,7 +267,6 @@ export const AccountView = memo(function AccountView() {
           <span className="flex items-center gap-2"><Settings size={14} className="text-brand-400" /> Settings</span>
           <ChevronRight size={16} className="text-ink-500" />
         </button>
-        <PremiumButton />
 
         <button
           onClick={() => setShowSignOutConfirm(true)}
@@ -303,14 +279,6 @@ export const AccountView = memo(function AccountView() {
       </section>
 
       {/* ── Modals ── */}
-      <NoticeModal
-        open={showPremiumModal}
-        onClose={() => setShowPremiumModal(false)}
-        title="Premium — Coming soon"
-      >
-        Currently in development. Premium features will arrive in Vibify Version 2 — stay tuned!
-      </NoticeModal>
-
       <NoticeModal
         open={showSignOutConfirm}
         onClose={() => setShowSignOutConfirm(false)}

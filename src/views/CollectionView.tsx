@@ -6,7 +6,7 @@ import { useLikes } from '../likes';
 import { Artwork } from '../components/Artwork';
 import { CollectionShelf } from '../components/CollectionCard';
 import { SongMoreButton } from '../components/SongMenu';
-import { formatTime, shuffleArray } from '../lib';
+import { formatTime, imgSize, shuffleArray } from '../lib';
 import type { Song } from '../types';
 
 const LABEL: Record<CollectionKind, string> = { album: 'Album', playlist: 'Playlist', artist: 'Artist' };
@@ -101,7 +101,7 @@ export const CollectionView = memo(function CollectionView({ kind, id, title }: 
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 scale-125 opacity-40 blur-3xl"
-            style={{ backgroundImage: `url(${data.imageUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
+            style={{ backgroundImage: `url(${imgSize(data.imageUrl, 50)})`, backgroundSize: 'cover', backgroundPosition: 'center' }}
           />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-transparent to-ink-950" />

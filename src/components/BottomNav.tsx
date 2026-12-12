@@ -1,4 +1,4 @@
-import { Home, Library, Search, Users } from 'lucide-react';
+import { Home, Library, ListMusic, Search, Users } from 'lucide-react';
 import { memo } from 'react';
 import { useNav } from '../nav';
 import type { NavSection } from '../types';
@@ -6,23 +6,24 @@ import type { NavSection } from '../types';
 const navItems: { id: NavSection; label: string; icon: typeof Home }[] = [
   { id: 'home',    label: 'Home',    icon: Home },
   { id: 'search',  label: 'Search',  icon: Search },
-  { id: 'room',    label: 'Room',    icon: Users },
   { id: 'library', label: 'Library', icon: Library },
+  { id: 'playlists', label: 'Playlists', icon: ListMusic },
+  { id: 'room',    label: 'Room',    icon: Users },
 ];
 
 export const BottomNav = memo(function BottomNav() {
   const { view, navigate } = useNav();
 
   const activeSection: NavSection =
-    view.name === 'home' || view.name === 'search' || view.name === 'library' || view.name === 'room'
+    view.name === 'home' || view.name === 'search' || view.name === 'library' || view.name === 'playlists' || view.name === 'room'
       ? view.name
-      : view.name === 'playlist' ? 'library' : 'home';
+      : view.name === 'playlist' ? 'playlists' : 'home';
 
   const activeIndex = navItems.findIndex((item) => item.id === activeSection);
 
   return (
     <nav
-      className="relative z-40 flex items-center border-t border-white/10 bg-ink-950/40 backdrop-blur-3xl lg:hidden"
+      className="relative z-40 flex items-center border-t border-white/10 bg-ink-950/85 backdrop-blur-xl lg:hidden"
       style={{
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
         boxShadow: '0 -4px 24px -4px rgba(0,0,0,0.3), 0 8px 32px -8px rgba(0,0,0,0.5), inset 0 1px 0 0 rgba(255,255,255,0.08)',
@@ -35,8 +36,8 @@ export const BottomNav = memo(function BottomNav() {
       <div
         className="pointer-events-none absolute top-1/2 h-10 rounded-2xl border border-white/10 bg-white/[0.12] backdrop-blur-xl shadow-lg transition-all duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
         style={{
-          left: `calc(${activeIndex * 25}% + 8px)`,
-          width: `calc(25% - 16px)`,
+          left: `calc(${activeIndex * 20}% + 6px)`,
+          width: `calc(20% - 12px)`,
           transform: 'translateY(-50%)',
           boxShadow: '0 4px 16px -2px rgba(59, 130, 246, 0.15), inset 0 1px 0 0 rgba(255,255,255,0.15)',
         }}
@@ -63,11 +64,10 @@ export const BottomNav = memo(function BottomNav() {
                 className="transition-all duration-500 ease-out"
                 style={{ 
                   transform: active ? 'scale(1.15)' : 'scale(1)',
-                  filter: active ? 'drop-shadow(0 2px 4px rgba(59, 130, 246, 0.3))' : 'none',
                 }}
               />
               {active && (
-                <span className="absolute -bottom-2 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-brand-400 shadow-[0_0_8px_rgba(59,130,246,0.8)] transition-all duration-500 animate-pulse" />
+                <span className="absolute -bottom-2 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-brand-400 shadow-[0_0_8px_rgba(59,130,246,0.8)] transition-all duration-500 " />
               )}
             </span>
             <span className="text-[10px] sm:text-xs font-semibold transition-all duration-500">{label}</span>

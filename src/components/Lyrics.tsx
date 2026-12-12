@@ -203,7 +203,8 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
             // increasingly blurred the further they are (sharp while browsing).
             const dist = activeIndex < 0 ? i + 1 : Math.abs(i - activeIndex);
             const opacity = !synced ? 0.9 : isActive ? 1 : isPast ? (desktop ? 0.2 : 0.28) : Math.max(0.2, (desktop ? 0.42 : 0.5) - (dist - 1) * 0.06);
-            const blur = !synced || followPaused || isActive ? 0
+            // Blur only lines near the current one (blurring dozens of lines is costly on phones)
+            const blur = !synced || followPaused || isActive || dist > 8 ? 0
               : desktop ? Math.min(5, dist <= 1 ? 1.6 : 1.6 + (dist - 1) * 1.1)
               : Math.min(3, dist <= 1 ? 0.4 : dist * 0.7);
             return (

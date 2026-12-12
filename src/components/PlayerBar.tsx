@@ -6,7 +6,7 @@ import { memo } from 'react';
 import { usePlayer, usePlayback } from '../player';
 import { useNav } from '../nav';
 import { useLikes } from '../likes';
-import { formatTime } from '../lib';
+import { formatTime, imgSize } from '../lib';
 import { Artwork } from './Artwork';
 import { SeekSlider, VolumeSlider } from './Sliders';
 
@@ -60,7 +60,7 @@ export const PlayerBar = memo(function PlayerBar() {
       >
         {/* Artwork-tinted glow behind the card */}
         {current.imageUrl && (
-          <img src={current.imageUrl} alt="" aria-hidden
+          <img src={imgSize(current.imageUrl, 50)} alt="" aria-hidden
             className="pointer-events-none absolute -left-10 top-1/2 h-40 w-40 -translate-y-1/2 scale-150 object-cover opacity-25 blur-3xl" />
         )}
         <MiniProgress fallback={current.duration} />

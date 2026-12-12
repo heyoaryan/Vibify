@@ -43,3 +43,12 @@ export function shuffleArray<T>(arr: T[]): T[] {
 }
 
 export { ALL_SONGS, ALL_PLAYLISTS };
+
+/**
+ * JioSaavn image at a given size: thumbnails don't need the 500×500 file
+ * (≈8× smaller download), blurred backgrounds only need 50×50.
+ */
+export function imgSize(url: string | undefined, size: 50 | 150 | 500): string | undefined {
+  if (!url) return url;
+  return url.replace(/\d{2,3}x\d{2,3}(?=[.-])/, `${size}x${size}`);
+}

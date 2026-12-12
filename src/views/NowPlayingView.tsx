@@ -34,7 +34,7 @@ function injectNPStyles() {
 import { usePlayer, usePlayback } from '../player';
 import { useNav } from '../nav';
 import { useNowPlayingClose } from '../nowPlayingClose';
-import { formatTime, gradientStyle } from '../lib';
+import { formatTime, gradientStyle, imgSize } from '../lib';
 import { useLyrics } from '../useLyrics';
 import type { Song } from '../types';
 import { Artwork } from '../components/Artwork';
@@ -348,7 +348,7 @@ function QueueDrawer({
         {/* Glassy background tinted by the current artwork */}
         <div className="absolute inset-0 bg-ink-950" />
         {nowPlaying?.imageUrl && (
-          <img src={nowPlaying.imageUrl} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-150 object-cover opacity-70 blur-3xl" />
+          <img src={imgSize(nowPlaying.imageUrl, 50)} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-150 object-cover opacity-70 blur-3xl" />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-ink-950/60 to-ink-950/90" />
 
@@ -745,7 +745,7 @@ export function NowPlayingView() {
         {current.imageUrl && (
           <img
             key={current.imageUrl}
-            src={current.imageUrl}
+            src={imgSize(current.imageUrl, 50)}
             alt=""
             aria-hidden
             className="absolute inset-0 h-full w-full object-cover opacity-80 blur-3xl animate-fade-in"
@@ -753,26 +753,6 @@ export function NowPlayingView() {
         )}
       </div>
       <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/55 to-black/80" />
-
-      {/* ── Full-screen shimmer — paused when not playing to save GPU ── */}
-      <div aria-hidden className="absolute inset-0 z-[1] overflow-hidden pointer-events-none">
-        <div style={{
-          position:   'absolute',
-          top: '-30%', bottom: '-30%',
-          left: '-80%', right: '-80%',
-          background: 'linear-gradient(105deg, transparent 30%, rgba(255,255,255,0.08) 50%, transparent 70%)',
-          animation:  'npShineR2L 4.5s ease-in-out infinite',
-          animationPlayState: isPlaying ? 'running' : 'paused',
-        }} />
-        <div style={{
-          position:   'absolute',
-          top: '-30%', bottom: '-30%',
-          left: '-80%', right: '-80%',
-          background: 'linear-gradient(75deg, transparent 30%, rgba(255,255,255,0.055) 50%, transparent 70%)',
-          animation:  'npShineL2R 6s 2.25s ease-in-out infinite',
-          animationPlayState: isPlaying ? 'running' : 'paused',
-        }} />
-      </div>
 
       {/* ── Top bar ── */}
       <div
@@ -834,11 +814,11 @@ export function NowPlayingView() {
                 <div
                   className="absolute -inset-4 rounded-3xl opacity-50 blur-2xl"
                   style={current.imageUrl
-                    ? { backgroundImage: `url(${current.imageUrl})`, backgroundSize: 'cover' }
+                    ? { backgroundImage: `url(${imgSize(current.imageUrl, 50)})`, backgroundSize: 'cover' }
                     : { background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
                 />
                 <div className={`relative h-full w-full overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/10 transition-transform duration-700 ${isPlaying ? 'scale-100' : 'scale-[0.95]'}`}>
-                  <Artwork title={current.title} hue={current.hue} hue2={current.hue2} imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-xl" />
+                  <Artwork title={current.title} hue={current.hue} hue2={current.hue2} imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-xl" hiRes />
                 </div>
               </div>
               <div className="mt-8 flex items-center gap-3">
@@ -944,7 +924,7 @@ export function NowPlayingView() {
             <div
               className="absolute -inset-3 rounded-3xl opacity-50 blur-2xl sm:-inset-4"
               style={current.imageUrl
-                ? { backgroundImage: `url(${current.imageUrl})`, backgroundSize: 'cover' }
+                ? { backgroundImage: `url(${imgSize(current.imageUrl, 50)})`, backgroundSize: 'cover' }
                 : { background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
             />
             <div className={`relative h-full w-full overflow-hidden rounded-2xl shadow-2xl
@@ -952,7 +932,7 @@ export function NowPlayingView() {
               ${isPlaying ? 'scale-100' : 'scale-[0.94]'}`}>
               <Artwork
                 title={current.title} hue={current.hue} hue2={current.hue2}
-                imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-2xl"
+                imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-2xl" hiRes
               />
               <div className="absolute inset-0 rounded-2xl ring-inset ring-1 ring-white/5 sm:rounded-3xl" />
             </div>
