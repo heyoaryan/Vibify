@@ -68,7 +68,10 @@ async function fallback(path: string): Promise<Any | null> {
 // ─── Mapping ──────────────────────────────────────────────────────────────────
 
 const ENTITIES: Record<string, string> = { '&quot;': '"', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&#039;': "'", '&#39;': "'", '&apos;': "'", '&nbsp;': ' ' };
-const decode = (s: unknown) => String(s ?? '').replace(/&(quot|amp|lt|gt|#0?39|apos|nbsp);/g, m => ENTITIES[m] ?? m).trim();
+const decode = (s: unknown) => String(s ?? '')
+  .replace(/&(quot|amp|lt|gt|#0?39|apos|nbsp);/g, m => ENTITIES[m] ?? m)
+  .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '') // invisible joiners JioSaavn sometimes adds
+  .trim();
 
 function images(url: unknown) {
   const u = String(url ?? '').replace(/^http:/, 'https:');
