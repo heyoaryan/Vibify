@@ -4,6 +4,8 @@
  * other's, while both originals are hidden, so the art looks like it moves.
  */
 
+import { LITE } from './lite';
+
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 function visibleEl(selector: string): HTMLElement | null {
@@ -31,26 +33,30 @@ export function flyArt(fromSel: string, toSel: string, duration = 440): Promise<
   const fromRadius = parseFloat(getComputedStyle(from.querySelector('img')?.parentElement ?? from).borderTopLeftRadius) || 16;
   const toRadius = parseFloat(getComputedStyle(to.querySelector('img')?.parentElement ?? to).borderTopLeftRadius) || 8;
 
+  // Laid out at the destination size and scaled with transform only (FLIP):
+  // the image is drawn once, sharp, and the GPU just moves it — no per-frame
+  // repaint (animating border-radius / a big shadow stuttered on phones).
+  const big = b.width >= a.width ? b : a;           // always lay out at the larger box
+  const L = big;
+  const at = (r: DOMRect) =>
+    `translate(${r.left - L.left}px, ${r.top - L.top}px) scale(${r.width / L.width}, ${r.height / L.height})`;
   const img = document.createElement('img');
   img.src = src;
   img.alt = '';
+  img.decoding = 'sync';
   Object.assign(img.style, {
-    position: 'fixed', left: `${a.left}px`, top: `${a.top}px`, width: `${a.width}px`, height: `${a.height}px`,
+    position: 'fixed', left: `${L.left}px`, top: `${L.top}px`, width: `${L.width}px`, height: `${L.height}px`,
     objectFit: 'cover', zIndex: '300', pointerEvents: 'none', transformOrigin: 'top left',
-    borderRadius: `${fromRadius}px`, boxShadow: '0 24px 60px rgba(0,0,0,0.55)', willChange: 'transform',
+    borderRadius: `${big === b ? toRadius : fromRadius}px`,
+    boxShadow: LITE ? 'none' : '0 24px 60px rgba(0,0,0,0.55)', willChange: 'transform',
   } as CSSStyleDeclaration);
   document.body.appendChild(img);
 
   from.style.visibility = 'hidden';
   to.style.visibility = 'hidden';
 
-  const sx = b.width / a.width;
-  const sy = b.height / a.height;
   const anim = img.animate(
-    [
-      { transform: 'translate(0px, 0px) scale(1, 1)', borderRadius: `${fromRadius}px` },
-      { transform: `translate(${b.left - a.left}px, ${b.top - a.top}px) scale(${sx}, ${sy})`, borderRadius: `${toRadius / sx}px` },
-    ],
+    [{ transform: at(a) }, { transform: at(b) }],
     { duration, easing: EASE, fill: 'forwards' },
   );
 

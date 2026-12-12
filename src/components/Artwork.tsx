@@ -79,12 +79,12 @@ export const Artwork = memo(function Artwork({
     >
       {/* primary glow */}
       <div
-        className="absolute -top-1/3 -right-1/4 w-3/4 h-3/4 rounded-full opacity-60 blur-2xl"
+        className="lite-hide absolute -top-1/3 -right-1/4 w-3/4 h-3/4 rounded-full opacity-60 blur-2xl"
         style={{ background: `hsl(${hue2} 85% 62% / 0.5)` }}
       />
       {/* secondary glow */}
       <div
-        className="absolute -bottom-1/4 -left-1/4 w-2/3 h-2/3 rounded-full opacity-40 blur-2xl"
+        className="lite-hide absolute -bottom-1/4 -left-1/4 w-2/3 h-2/3 rounded-full opacity-40 blur-2xl"
         style={{ background: `hsl(${hue} 85% 55% / 0.35)` }}
       />
 

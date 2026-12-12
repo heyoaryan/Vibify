@@ -362,7 +362,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // previous + correct time). Declared before the loading effect on purpose.
   useEffect(() => {
     if (!hasNativeAudio()) return;
-    setNativeQueue(queue.map(s => s.src || ''), index);
+    setNativeQueue(
+      queue.map(s => s.src || ''),
+      index,
+      queue.map(s => ({ title: s.title, artist: s.artist, album: s.album || 'Vibify', artworkUrl: s.imageUrl })),
+    );
   }, [queue, index]);
 
   // Keep refs for use in callbacks without stale closures

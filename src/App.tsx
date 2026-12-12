@@ -44,6 +44,11 @@ function ViewFallback() {
 // instantly when the lyrics panel is opened.
 function LyricsPrefetcher() {
   useLyrics(); // side-effect only — keep the cache warm
+  // Load the Now Playing screen's code in the background so the first open is instant
+  useEffect(() => {
+    const t = setTimeout(() => { import('./views/NowPlayingView').catch(() => {}); }, 2500);
+    return () => clearTimeout(t);
+  }, []);
   return null;
 }
 

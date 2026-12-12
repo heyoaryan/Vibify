@@ -7,6 +7,7 @@
  *
  * The first start asks for microphone (and on iOS speech recognition) permission.
  */
+import { Linking } from 'react-native';
 import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
 
 export type VoiceCommand = { cmd: 'start'; lang?: string } | { cmd: 'stop' };
@@ -40,8 +41,11 @@ export class NativeVoiceController {
   async handle(command: VoiceCommand) {
     try {
       if (command.cmd === 'stop') { ExpoSpeechRecognitionModule.stop(); return; }
-      const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      let perm = await ExpoSpeechRecognitionModule.getPermissionsAsync();
+      if (!perm.granted) perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
       if (!perm.granted) {
+        // Blocked for good ("don't ask again"): open the app's settings to allow it
+        if (perm.canAskAgain === false) Linking.openSettings().catch(() => {});
         this.emit({ kind: 'error', error: 'not-allowed', message: 'Microphone permission was denied' });
         this.emit({ kind: 'end' });
         return;

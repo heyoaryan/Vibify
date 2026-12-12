@@ -44,7 +44,7 @@ function send(msg: Record<string, unknown>) {
 export type LockScreenMeta = { title: string; artist: string; album?: string; artworkUrl?: string };
 
 let _meta: LockScreenMeta | null = null;
-let _queue: { srcs: string[]; index: number } = { srcs: [], index: 0 };
+let _queue: { srcs: string[]; metas: (LockScreenMeta | null)[]; index: number } = { srcs: [], metas: [], index: 0 };
 let _start = -1;          // where the window sent to the app starts in the full queue
 const QUEUE_BACK = 20;    // songs kept before the current one
 const QUEUE_SLACK = 60;   // the window start only moves after this many songs (no reload every song)
@@ -67,9 +67,9 @@ export function setNativeMetadata(meta: LockScreenMeta | null) {
  * player holds the same list so lock-screen next / previous work and the
  * lock screen shows the right song's time. Sent as a window around `index`.
  */
-export function setNativeQueue(srcs: string[], index: number) {
+export function setNativeQueue(srcs: string[], index: number, metas: (LockScreenMeta | null)[] = []) {
   if (!srcs.length || index < 0 || index >= srcs.length) {
-    _queue = { srcs: [], index: 0 };
+    _queue = { srcs: [], metas: [], index: 0 };
     _start = -1;
     return;
   }
@@ -87,13 +87,15 @@ export function setNativeQueue(srcs: string[], index: number) {
   let hi = index;
   while (hi + 1 < srcs.length && hi + 1 - lo < QUEUE_MAX && ok(hi + 1)) hi++;
   _start = lo;
-  const next = { srcs: srcs.slice(lo, hi + 1), index: index - lo };
+  // each song's name / artist / artwork goes with it, so the app updates the
+  // lock screen the moment it changes song — even while the website is asleep
+  const next = { srcs: srcs.slice(lo, hi + 1), metas: metas.slice(lo, hi + 1), index: index - lo };
   const changed = next.index !== _queue.index || next.srcs.length !== _queue.srcs.length || next.srcs.some((u, i) => u !== _queue.srcs[i]);
   _queue = next;
   // Only while the song being played is the one at `index` — when the song is
   // changing, the play command that follows carries the new queue itself.
   const active = NativeAudio.active?.src;
-  if (changed && active && active === srcs[index]) send({ cmd: 'queue', queue: queueWith(active), index: _queue.index });
+  if (changed && active && active === srcs[index]) send({ cmd: 'queue', queue: queueWith(active), metas: _queue.metas, index: _queue.index });
 }
 
 /** The queue with the current slot set to the URL actually being played. */
@@ -192,6 +194,7 @@ export class NativeAudio extends EventTarget {
       at,
       volume: this._muted ? 0 : this._volume,
       queue: queueWith(this._src),
+      metas: _queue.srcs.length ? _queue.metas : [_meta],
       index: _queue.srcs.length ? _queue.index : 0,
       meta: _meta,
     });

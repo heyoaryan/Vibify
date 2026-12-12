@@ -17,8 +17,8 @@ import { createAudioPlaylist, setAudioModeAsync, type AudioMetadata, type AudioP
 type WebMeta = { title: string; artist: string; album?: string; artworkUrl?: string };
 
 export type WebAudioCommand =
-  | { cmd: 'play'; src: string; at?: number; volume?: number; queue?: string[]; index?: number; meta?: WebMeta | null }
-  | { cmd: 'queue'; queue: string[]; index: number }
+  | { cmd: 'play'; src: string; at?: number; volume?: number; queue?: string[]; metas?: (WebMeta | null)[]; index?: number; meta?: WebMeta | null }
+  | { cmd: 'queue'; queue: string[]; metas?: (WebMeta | null)[]; index: number }
   | { cmd: 'pause' }
   | { cmd: 'seek'; at: number }
   | { cmd: 'volume'; volume: number }
@@ -60,6 +60,7 @@ export class NativeAudioController {
   private lastDuration = 0;
   private lockScreenActive = false;
   private meta: WebMeta | null = null;
+  private metaBySrc = new Map<string, WebMeta>(); // name / artist / art of every queued song
   private subs: Array<{ remove: () => void }> = [];
 
   constructor(private emit: (e: NativeAudioEvent) => void) {}
@@ -94,6 +95,9 @@ export class NativeAudioController {
       const wasNearEnd = this.lastDuration > 0 && this.lastTime >= this.lastDuration - 2.5;
       this.lastTime = 0;
       this.lastDuration = 0;
+      // Show the new song's name right away from our own list — the website may
+      // be asleep while the phone is locked, so don't wait for it
+      this.showMetaFor(this.sources[currentIndex]);
       if (currentIndex === this.index) return; // the change we asked for
       if (Date.now() < this.settleUntil) {
         // stray transitions while we clear / add / skip (e.g. to index 0). Check
@@ -104,6 +108,22 @@ export class NativeAudioController {
       this.follow(currentIndex, wasNearEnd && currentIndex === previousIndex + 1, currentIndex > previousIndex ? 1 : -1);
     });
     this.subs.push(statusSub as unknown as { remove: () => void }, trackSub as unknown as { remove: () => void });
+  }
+
+  private rememberMetas(queue: string[], metas?: (WebMeta | null)[]) {
+    if (!metas?.length) return;
+    if (this.metaBySrc.size > 600) this.metaBySrc.clear();
+    queue.forEach((src, i) => { const m = metas[i]; if (src && m?.title) this.metaBySrc.set(src, m); });
+  }
+
+  private showMetaFor(src: string | undefined) {
+    const m = src ? this.metaBySrc.get(src) : undefined;
+    if (!m || !this.playlist) return;
+    if (this.meta && this.meta.title === m.title && this.meta.artist === m.artist && this.meta.artworkUrl === m.artworkUrl) return;
+    this.meta = m;
+    if (this.lockScreenActive) {
+      try { this.playlist.updateLockScreenMetadata(toMeta(m)); } catch { /* ignore */ }
+    }
   }
 
   /** Tell the website which song the player is on now. */
@@ -195,7 +215,9 @@ export class NativeAudioController {
     try {
       switch (command.cmd) {
         case 'play': {
-          if (command.meta) this.meta = command.meta;
+          this.rememberMetas(command.queue ?? [command.src], command.metas);
+          // the queue's own entry for this song wins over `meta`, which can lag a song behind
+          this.meta = this.metaBySrc.get(command.src) ?? command.meta ?? this.meta;
           if (typeof command.volume === 'number') pl.volume = command.volume;
           const at = command.at ?? 0;
           const queue = command.queue?.length ? command.queue : [command.src];
@@ -213,6 +235,7 @@ export class NativeAudioController {
           break;
         }
         case 'queue':
+          this.rememberMetas(command.queue, command.metas);
           this.syncQueue(command.queue, command.index, false);
           break;
         case 'pause':
@@ -225,6 +248,10 @@ export class NativeAudioController {
           pl.volume = Math.max(0, Math.min(1, command.volume));
           break;
         case 'meta':
+          // only if it belongs to the song actually playing (a late message from
+          // the website must not put the previous song's name back)
+          if (this.sources[pl.currentIndex] && this.metaBySrc.get(this.sources[pl.currentIndex])?.title !== command.meta.title
+            && this.metaBySrc.has(this.sources[pl.currentIndex])) break;
           this.meta = command.meta;
           if (this.lockScreenActive) pl.updateLockScreenMetadata(toMeta(command.meta));
           break;

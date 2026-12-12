@@ -16,8 +16,12 @@ import { hasNativeVoice, NativeSpeechRecognition } from '../nativeVoice';
 
 /** Browser speech recognition, or the app's native one inside the Vibify app. */
 function getSpeechCtor(): SpeechRecognitionConstructor | undefined {
-  return window.SpeechRecognition || window.webkitSpeechRecognition
-    || (hasNativeVoice() ? (NativeSpeechRecognition as unknown as SpeechRecognitionConstructor) : undefined);
+  // In the app, always use the app's own recogniser: the Android WebView exposes
+  // webkitSpeechRecognition but never gets the microphone, so it always says
+  // "permission denied" even after the user allowed it.
+  if (hasNativeVoice()) return NativeSpeechRecognition as unknown as SpeechRecognitionConstructor;
+  if (window.ReactNativeWebView) return undefined;
+  return window.SpeechRecognition || window.webkitSpeechRecognition;
 }
 
 interface SpeechRecognitionLike {

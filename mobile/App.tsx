@@ -9,7 +9,7 @@
  *   • Background playback (iOS: UIBackgroundModes audio in app.config.ts)
  */
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, BackHandler, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, BackHandler, Easing, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as WebBrowser from 'expo-web-browser';
@@ -219,36 +219,60 @@ export default function App() {
           />
         )}
 
-        {/* Update available */}
-        {offer && (
-          <View style={styles.updateWrap} pointerEvents="box-none">
-            <View style={styles.updateCard}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.updateTitle}>
-                  {offer.kind === 'apk' ? `Vibify ${offer.version} is available` : 'Update available'}
-                </Text>
-                <Text style={styles.updateText}>
-                  {offer.kind === 'apk'
-                    ? (offer.notes || 'Download the new version to get the latest features.')
-                    : offer.error || (offer.busy ? 'Downloading… the app will restart' : 'Get the latest fixes and features.')}
-                </Text>
-              </View>
-              {!(offer.kind === 'ota' && offer.busy) && (
-                <Pressable onPress={dismiss} hitSlop={8} style={styles.updateLater}>
-                  <Text style={styles.updateLaterText}>Later</Text>
-                </Pressable>
-              )}
-              <Pressable onPress={accept} disabled={offer.kind === 'ota' && offer.busy}
-                style={({ pressed }) => [styles.updateButton, pressed && { opacity: 0.85 }]}>
-                {offer.kind === 'ota' && offer.busy
-                  ? <ActivityIndicator color={BG} size="small" />
-                  : <Text style={styles.updateButtonText}>{offer.kind === 'apk' ? 'Download' : 'Update'}</Text>}
-              </Pressable>
-            </View>
-          </View>
-        )}
+        {/* Update available — slides up from the bottom */}
+        {offer && <UpdateSheet offer={offer} onAccept={accept} onDismiss={dismiss} />}
       </SafeAreaView>
     </SafeAreaProvider>
+  );
+}
+
+type Offer = NonNullable<ReturnType<typeof useAppUpdates>['offer']>;
+
+/** Bottom sheet that slides up when an update is ready. */
+function UpdateSheet({ offer, onAccept, onDismiss }: { offer: Offer; onAccept: () => void; onDismiss: () => void }) {
+  const anim = useRef(new Animated.Value(0)).current;
+  const busy = offer.kind === 'ota' && !!offer.busy;
+
+  useEffect(() => {
+    Animated.timing(anim, { toValue: 1, duration: 340, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [anim]);
+
+  const close = () => {
+    if (busy) return;
+    Animated.timing(anim, { toValue: 0, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: true })
+      .start(() => onDismiss());
+  };
+
+  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [320, 0] });
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <Animated.View style={[StyleSheet.absoluteFill, styles.sheetBackdrop, { opacity: anim }]}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={close} />
+      </Animated.View>
+      <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
+        <View style={styles.sheetHandle} />
+        <View style={styles.sheetIcon}><Text style={styles.sheetIconText}>↑</Text></View>
+        <Text style={styles.updateTitle}>
+          {offer.kind === 'apk' ? `Vibify ${offer.version} is available` : 'A new update is ready'}
+        </Text>
+        <Text style={styles.updateText}>
+          {offer.kind === 'apk'
+            ? (offer.notes || 'Download the new version to get the latest features.')
+            : offer.error || (busy ? 'Downloading… Vibify will restart in a moment.' : 'Get the latest fixes and features. It only takes a few seconds.')}
+        </Text>
+        <Pressable onPress={onAccept} disabled={busy}
+          style={({ pressed }) => [styles.updateButton, pressed && { opacity: 0.85 }]}>
+          {busy
+            ? <ActivityIndicator color={BG} size="small" />
+            : <Text style={styles.updateButtonText}>{offer.kind === 'apk' ? 'Download update' : 'Update now'}</Text>}
+        </Pressable>
+        {!busy && (
+          <Pressable onPress={close} hitSlop={8} style={styles.updateLater}>
+            <Text style={styles.updateLaterText}>Not now</Text>
+          </Pressable>
+        )}
+      </Animated.View>
+    </View>
   );
 }
 
@@ -260,16 +284,26 @@ const styles = StyleSheet.create({
   subtitle: { color: '#8a9aa3', fontSize: 14, marginTop: 8, textAlign: 'center' },
   button: { marginTop: 24, backgroundColor: BRAND, paddingHorizontal: 28, paddingVertical: 12, borderRadius: 999 },
   buttonText: { color: BG, fontSize: 15, fontWeight: '700' },
-  updateWrap: { position: 'absolute', left: 12, right: 12, top: 8 },
-  updateCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 20,
-    backgroundColor: '#0f1a1e', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)',
-    shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 20, shadowOffset: { width: 0, height: 8 }, elevation: 12,
+  sheetBackdrop: { backgroundColor: 'rgba(0,0,0,0.55)' },
+  sheet: {
+    position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center',
+    paddingHorizontal: 24, paddingTop: 10, paddingBottom: 22, borderTopLeftRadius: 28, borderTopRightRadius: 28,
+    backgroundColor: '#0f1a1e', borderWidth: 1, borderBottomWidth: 0, borderColor: 'rgba(255,255,255,0.08)',
+    elevation: 24,
   },
-  updateTitle: { color: '#f2f6f7', fontSize: 15, fontWeight: '700' },
-  updateText: { color: '#8a9aa3', fontSize: 12, marginTop: 2 },
-  updateLater: { paddingHorizontal: 8, paddingVertical: 6 },
-  updateLaterText: { color: '#8a9aa3', fontSize: 13, fontWeight: '600' },
-  updateButton: { backgroundColor: BRAND, paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, minWidth: 84, alignItems: 'center' },
-  updateButtonText: { color: BG, fontSize: 14, fontWeight: '700' },
+  sheetHandle: { width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.18)', marginBottom: 18 },
+  sheetIcon: {
+    width: 56, height: 56, borderRadius: 18, backgroundColor: 'rgba(10,168,149,0.16)',
+    alignItems: 'center', justifyContent: 'center', marginBottom: 14,
+  },
+  sheetIconText: { color: BRAND, fontSize: 26, fontWeight: '800' },
+  updateTitle: { color: '#f2f6f7', fontSize: 19, fontWeight: '800', textAlign: 'center' },
+  updateText: { color: '#8a9aa3', fontSize: 14, lineHeight: 20, marginTop: 6, textAlign: 'center', maxWidth: 320 },
+  updateButton: {
+    marginTop: 22, alignSelf: 'stretch', backgroundColor: BRAND, paddingVertical: 15, borderRadius: 999,
+    alignItems: 'center', justifyContent: 'center', minHeight: 50,
+  },
+  updateButtonText: { color: BG, fontSize: 16, fontWeight: '800' },
+  updateLater: { marginTop: 10, paddingVertical: 10, paddingHorizontal: 20 },
+  updateLaterText: { color: '#8a9aa3', fontSize: 14, fontWeight: '600' },
 });

@@ -197,7 +197,7 @@ export function SongMenuHost() {
         <div className="relative -mx-4 -mt-4 mb-3 overflow-hidden px-4 pb-4 pt-4 sm:pt-5">
           {song.imageUrl && (
             <img src={imgSize(song.imageUrl, 50)} alt="" aria-hidden
-              className="pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-40 blur-2xl" />
+              className="lite-hide pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-40 blur-2xl" />
           )}
           <div className="absolute inset-0 bg-gradient-to-b from-transparent to-ink-900/95" />
           <div className="relative mx-auto mb-3 h-[5px] w-10 rounded-full bg-white/25 sm:hidden" />

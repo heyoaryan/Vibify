@@ -61,7 +61,7 @@ export const PlayerBar = memo(function PlayerBar() {
         {/* Artwork-tinted glow behind the card */}
         {current.imageUrl && (
           <img src={imgSize(current.imageUrl, 50)} alt="" aria-hidden
-            className="pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-45 blur-2xl lg:-left-10 lg:top-1/2 lg:h-40 lg:w-40 lg:-translate-y-1/2 lg:opacity-25 lg:blur-3xl" />
+            className="lite-hide pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-45 blur-2xl lg:-left-10 lg:top-1/2 lg:h-40 lg:w-40 lg:-translate-y-1/2 lg:opacity-25 lg:blur-3xl" />
         )}
         <MiniProgress fallback={current.duration} />
 

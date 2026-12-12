@@ -43,6 +43,8 @@ import { Lyrics } from '../components/Lyrics';
 import { useLikes } from '../likes';
 import { getSettings } from '../settings';
 import { openSongMenu } from '../components/SongMenu';
+import { BlurBg } from '../components/BlurBg';
+import { LITE } from '../lite';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared backdrop + portal wrapper
@@ -123,7 +125,7 @@ function QueueDrawer({
         {/* Glassy background tinted by the current artwork */}
         <div className="absolute inset-0 bg-ink-950" />
         {nowPlaying?.imageUrl && (
-          <img src={imgSize(nowPlaying.imageUrl, 50)} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-150 object-cover opacity-70 blur-3xl" />
+          <BlurBg src={imgSize(nowPlaying.imageUrl, 50)} className="scale-150 opacity-70" />
         )}
         <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-ink-950/60 to-ink-950/90" />
 
@@ -370,14 +372,18 @@ const ArtCarousel = memo(function ArtCarousel({
               opacity,
               zIndex: center ? 2 : 1,
               pointerEvents: Math.abs(offset) > 1 ? 'none' : undefined,
-              transition: 'transform 560ms cubic-bezier(0.32,0.72,0,1), opacity 560ms ease, filter 560ms ease',
-              filter: center ? 'none' : 'brightness(0.75) saturate(0.9)',
+              // Lite: no animated filter (very slow in the Android WebView) — opacity does the dimming
+              transition: LITE
+                ? 'transform 520ms cubic-bezier(0.32,0.72,0,1), opacity 520ms ease'
+                : 'transform 560ms cubic-bezier(0.32,0.72,0,1), opacity 560ms ease, filter 560ms ease',
+              filter: LITE || center ? undefined : 'brightness(0.75) saturate(0.9)',
+              willChange: Math.abs(offset) <= 1 ? 'transform, opacity' : undefined,
             }}
           >
             {center && (
               <div
                 aria-hidden
-                className="absolute -inset-4 rounded-[2rem] opacity-55 blur-2xl"
+                className="lite-hide absolute -inset-4 rounded-[2rem] opacity-55 blur-2xl"
                 style={song.imageUrl
                   ? { backgroundImage: `url(${imgSize(song.imageUrl, 50)})`, backgroundSize: 'cover' }
                   : { background: `linear-gradient(135deg, hsl(${song.hue} 70% 45%), hsl(${song.hue2} 70% 30%))` }}
@@ -560,13 +566,7 @@ export function NowPlayingView() {
       <div className="absolute inset-0 scale-125">
         <div className="absolute inset-0" style={{ background: gradientStyle(current.hue, current.hue2, 160) }} />
         {current.imageUrl && (
-          <img
-            key={current.imageUrl}
-            src={imgSize(current.imageUrl, 50)}
-            alt=""
-            aria-hidden
-            className="absolute inset-0 h-full w-full object-cover opacity-80 blur-3xl animate-fade-in"
-          />
+          <BlurBg key={current.imageUrl} src={imgSize(current.imageUrl, 50)} className="opacity-80 animate-fade-in" />
         )}
       </div>
       <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/55 to-black/80" />
@@ -629,7 +629,7 @@ export function NowPlayingView() {
             <div className="w-full max-w-[400px]">
               <div className="relative aspect-square w-full">
                 <div
-                  className="absolute -inset-4 rounded-3xl opacity-50 blur-2xl"
+                  className="lite-hide absolute -inset-4 rounded-3xl opacity-50 blur-2xl"
                   style={current.imageUrl
                     ? { backgroundImage: `url(${imgSize(current.imageUrl, 50)})`, backgroundSize: 'cover' }
                     : { background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
