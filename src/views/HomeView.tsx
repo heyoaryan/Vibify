@@ -1,6 +1,7 @@
 import { Clock, Flame, Play, Sparkles, Wand2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRecentlyPlayed } from '../history';
+import { useCurrentUser } from '../auth';
 
 import { usePlayer } from '../player';
 import type { Song } from '../types';
@@ -74,6 +75,8 @@ let _homeCache: HomeCache | null = null;
 export const HomeView = memo(function HomeView() {
   const { playSongs, current, isPlaying, togglePlay } = usePlayer();
   const historyPlays = useRecentlyPlayed();
+  const user = useCurrentUser();
+  const firstName = user.isGuest ? '' : user.name.split(' ')[0];
 
   const [quickPicks, setQuickPicks]   = useState<Song[]>(_homeCache?.quickPicks ?? []);
   const [trending, setTrending]       = useState<Song[]>(_homeCache?.trending ?? []);
@@ -148,7 +151,7 @@ export const HomeView = memo(function HomeView() {
 
       const spot = arijitRaw.find(s => !used.has(s.id)) ?? arijitRaw[0] ?? trendingRaw[0] ?? null;
 
-      const forYouF = dedupe(forYouRaw).slice(0, 12);
+      const forYouF = dedupe(forYouRaw).filter(s => !used.has(s.id)).slice(0, 12);
 
       // Persist results in module cache
       _homeCache = { quickPicks: picks, trending: trendingF, releases: releasesF, madeForYou: mfy, spotlight: spot, forYou: forYouF };
@@ -212,77 +215,30 @@ export const HomeView = memo(function HomeView() {
   return (
     <div className="animate-fade-in space-y-8 px-3 pb-12 sm:space-y-10 sm:px-5 lg:px-8">
 
-      {/* ── Hero ── */}
-      <section className="relative overflow-hidden rounded-2xl border border-white/5
-        bg-gradient-to-br from-ink-800/60 via-ink-850 to-ink-900
-        p-5 sm:rounded-3xl sm:p-6 lg:p-8">
-
-        <div className="relative">
-          <p className="text-xs font-medium text-brand-400 sm:text-sm">{greeting()}</p>
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-ink-50 text-balance sm:text-3xl lg:text-4xl">
-            What sounds right, right now?
-          </h1>
-          <p className="mt-2 max-w-lg text-sm text-ink-200 sm:text-base">
-            Fresh releases, trending tracks, and curated picks — all real, all now.
-          </p>
-        </div>
-      </section>
+      {/* ── Greeting ── */}
+      <header className="pt-1">
+        <p className="text-sm font-medium text-brand-400">{greeting()}{firstName ? `, ${firstName}` : ''}</p>
+        <h1 className="mt-0.5 font-display text-2xl font-bold tracking-tight text-ink-50 sm:text-3xl">
+          What's the vibe today?
+        </h1>
+      </header>
 
       {/* ── Quick picks ── */}
       <section>
         <h2 className="mb-3 font-display text-lg font-bold text-ink-50 sm:mb-4 sm:text-xl">Quick picks</h2>
-        <div className="no-scrollbar snap-rail flex gap-2.5 overflow-x-auto pb-1 sm:hidden">
-          {loading
-            ? Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="w-56 shrink-0 rounded-xl border border-white/5 bg-white/[0.03] px-3 py-1.5">
-                  <SkeletonRow />
-                </div>
-              ))
-            : quickPicks.map(s => {
-                const isCurrent = current?.id === s.id;
-                const isThisPlaying = isCurrent && isPlaying;
-                return (
-                  <button key={s.id} onClick={() => play(s, quickPicks)}
-                    className="snap-card group flex w-56 shrink-0 items-center gap-3 overflow-hidden
-                      rounded-xl border border-white/5 bg-white/[0.03] pr-3 text-left
-                      backdrop-blur-xl transition-all hover:bg-white/[0.06]">
-                    <div className="relative h-14 w-14 shrink-0">
-                      <Artwork title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl}
-                        className="h-full w-full" rounded="rounded-none" />
-                      {isThisPlaying && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                          <div className="flex items-end gap-[2px] h-4">
-                            {[0.6, 1, 0.4].map((h, j) => (
-                              <span key={j} className="w-[2px] rounded-full bg-brand-400 animate-bar-rise"
-                                style={{ height: `${h * 100}%`, animationDelay: `${j * 0.2}s` }} />
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className={`line-clamp-2 text-sm font-semibold leading-snug ${isCurrent ? 'text-brand-400' : 'text-ink-50'}`}>{s.title}</p>
-                      <p className="truncate text-xs text-ink-300 mt-0.5">{s.artist}</p>
-                    </div>
-                  </button>
-                );
-              })}
-        </div>
-        <div className="hidden gap-3 sm:grid sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-3">
           {loading
             ? Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="rounded-xl border border-white/5 bg-white/[0.03] px-3 py-1.5">
-                  <SkeletonRow />
-                </div>
+                <div key={i} className="h-14 animate-pulse rounded-lg bg-white/[0.04] sm:h-16 sm:rounded-xl" />
               ))
             : quickPicks.map(s => {
                 const isCurrent = current?.id === s.id;
                 const isThisPlaying = isCurrent && isPlaying;
                 return (
                   <button key={s.id} onClick={() => play(s, quickPicks)}
-                    className="group relative flex items-center gap-3 overflow-hidden rounded-xl border border-white/5
-                      bg-white/[0.03] pr-3 text-left backdrop-blur-xl transition-all hover:bg-white/[0.06]">
-                    <div className="relative h-16 w-16 shrink-0">
+                    className="group relative flex items-center gap-2.5 overflow-hidden rounded-lg border border-white/5
+                      bg-white/[0.05] pr-2 text-left backdrop-blur-xl transition-all hover:bg-white/[0.08] active:scale-[0.98] sm:gap-3 sm:rounded-xl sm:pr-3">
+                    <div className="relative h-14 w-14 shrink-0 sm:h-16 sm:w-16">
                       <Artwork title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl}
                         className="h-full w-full" rounded="rounded-none" />
                       {isThisPlaying && (
@@ -296,11 +252,11 @@ export const HomeView = memo(function HomeView() {
                         </div>
                       )}
                     </div>
-                    <div className="min-w-0 flex-1 py-2">
-                      <p className={`line-clamp-2 text-sm font-semibold leading-snug ${isCurrent ? 'text-brand-400' : 'text-ink-50'}`}>{s.title}</p>
-                      <p className="truncate text-xs text-ink-300 mt-0.5">{s.artist}</p>
+                    <div className="min-w-0 flex-1 py-1.5">
+                      <p className={`line-clamp-2 text-[13px] font-semibold leading-tight sm:text-sm ${isCurrent ? 'text-brand-400' : 'text-ink-50'}`}>{s.title}</p>
+                      <p className="mt-0.5 hidden truncate text-xs text-ink-300 sm:block">{s.artist}</p>
                     </div>
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 grid h-9 w-9 translate-x-8 place-items-center rounded-full
+                    <span className="absolute hidden sm:grid right-3 top-1/2 -translate-y-1/2 h-9 w-9 translate-x-8 place-items-center rounded-full
                       bg-brand-400 text-ink-950 opacity-0 shadow-glow transition-all duration-300
                       group-hover:translate-x-0 group-hover:opacity-100">
                       <Play size={14} className="fill-ink-950 translate-x-[1px]" />
@@ -375,11 +331,13 @@ export const HomeView = memo(function HomeView() {
             <Wand2 size={16} className="text-brand-400" />
             <h2 className="font-display text-lg font-bold text-ink-50 sm:text-xl">For you</h2>
           </div>
-          <div className="no-scrollbar snap-rail flex gap-2.5 overflow-x-auto pb-2 sm:gap-3">
-            {forYou.map(s => (
-              <div key={s.id} className="snap-card w-64 shrink-0 sm:w-72 lg:w-80">
-                <SongRowCard song={s} onPlay={() => play(s, forYou)}
-                  isCurrent={current?.id === s.id} isPlaying={isPlaying && current?.id === s.id} />
+          <div className="no-scrollbar -mx-3 grid snap-x snap-mandatory auto-cols-[86%] grid-flow-col grid-rows-4 gap-x-3 gap-y-1 overflow-x-auto px-3 pb-2 sm:-mx-5 sm:auto-cols-[46%] sm:px-5 lg:-mx-8 lg:auto-cols-[31%] lg:px-8">
+            {forYou.map((s) => (
+              <div key={s.id} className="flex snap-start items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <SongRowCard song={s} onPlay={() => play(s, forYou)}
+                    isCurrent={current?.id === s.id} isPlaying={isPlaying && current?.id === s.id} />
+                </div>
               </div>
             ))}
           </div>
@@ -391,21 +349,23 @@ export const HomeView = memo(function HomeView() {
         <div className="mb-3 flex items-center gap-2 sm:mb-4">
           <Flame size={16} className="text-ink-400" />
           <h2 className="font-display text-lg font-bold text-ink-50 sm:text-xl">Trending now</h2>
+          <span className="ml-auto text-xs text-ink-400">Top {trending.length}</span>
         </div>
-        <div className="no-scrollbar snap-rail flex gap-2.5 overflow-x-auto pb-2 sm:gap-3">
-          {loading
-            ? Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="w-64 shrink-0 rounded-xl border border-white/5 bg-white/[0.03] px-3 py-2 sm:w-72 lg:w-80">
-                  <SkeletonRow />
-                </div>
-              ))
-            : trending.map(s => (
-                <div key={s.id} className="snap-card w-64 shrink-0 sm:w-72 lg:w-80">
-                  <SongRowCard song={s} onPlay={() => play(s, trending)}
-                    isCurrent={current?.id === s.id} isPlaying={isPlaying && current?.id === s.id} />
+        {loading ? (
+          <div className="space-y-1">{Array.from({ length: 4 }).map((_, i) => <SkeletonRow key={i} />)}</div>
+        ) : (
+          <div className="no-scrollbar -mx-3 grid snap-x snap-mandatory auto-cols-[86%] grid-flow-col grid-rows-4 gap-x-3 gap-y-1 overflow-x-auto px-3 pb-2 sm:-mx-5 sm:auto-cols-[46%] sm:px-5 lg:-mx-8 lg:auto-cols-[31%] lg:px-8">
+              {trending.map((s, i) => (
+                <div key={s.id} className="flex snap-start items-center gap-2">
+                    <span className="w-5 shrink-0 text-center font-display text-base font-bold tabular-nums text-ink-400">{i + 1}</span>
+                  <div className="min-w-0 flex-1">
+                    <SongRowCard song={s} onPlay={() => play(s, trending)}
+                      isCurrent={current?.id === s.id} isPlaying={isPlaying && current?.id === s.id} />
+                  </div>
                 </div>
               ))}
-        </div>
+            </div>
+        )}
       </section>
 
       {/* ── Charts / new albums / playlists (open full A–Z collections) ── */}

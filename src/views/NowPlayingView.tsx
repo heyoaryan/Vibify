@@ -3,7 +3,8 @@ import {
   Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
   Share2, ListPlus, User, Info, X, Check, ChevronRight,
 } from 'lucide-react';
-import { useState, useEffect, useRef, memo } from 'react';
+import { useState, useEffect, useRef, memo, useMemo } from 'react';
+import { openArtist } from '../openArtist';
 
 // ─── Shimmer keyframes — injected once ───────────────────────────────────────
 const NP_KEYFRAMES = `
@@ -106,11 +107,7 @@ function ActionSheet({ song, onClose }: { song: Song; onClose: () => void }) {
 
   const handleGoToArtist = () => {
     onClose();
-    navigate({ name: 'search' });
-    // Wait for SearchView to mount and register its event listener
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('vibify-search', { detail: song.artist }));
-    }, 180);
+    openArtist(song.artist, navigate);
   };
 
   return (
@@ -483,6 +480,56 @@ const SeekBar = memo(function SeekBar({
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// LyricsPreview — small card under the controls with the current synced line.
+// Subscribes to position itself so the main view doesn't re-render each tick.
+// ─────────────────────────────────────────────────────────────────────────────
+const LyricsPreview = memo(function LyricsPreview({
+  lines, status, onOpen,
+}: {
+  lines: import('../lyrics').LyricLine[];
+  status: import('../lyricsApi').LyricsFetchStatus;
+  onOpen: () => void;
+}) {
+  const { position } = usePlayback();
+  const synced = status === 'synced';
+  const idx = useMemo(() => {
+    if (!synced) return -1;
+    let i = -1;
+    for (let k = 0; k < lines.length; k++) { if (lines[k].t <= position + 0.25) i = k; else break; }
+    return i;
+  }, [lines, position, synced]);
+
+  if (status === 'none' || status === 'idle' || (!lines.length && status !== 'loading')) return null;
+
+  const textLines = lines.filter(l => l.text.trim());
+  const currentLine = synced ? (lines[idx]?.text || '♪') : (textLines[0]?.text ?? '');
+  const nextLine = synced ? (lines.slice(idx + 1).find(l => l.text.trim())?.text ?? '') : (textLines[1]?.text ?? '');
+
+  return (
+    <button
+      onClick={onOpen}
+      className="mt-4 w-full rounded-2xl bg-white/[0.08] px-4 py-3 text-left ring-1 ring-white/10 backdrop-blur-md transition active:scale-[0.99]"
+    >
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-white/60">Lyrics</span>
+        <span className="text-[11px] font-semibold text-white/50">{synced ? 'Synced' : 'Tap to view'}</span>
+      </div>
+      {status === 'loading' ? (
+        <div className="mt-2 space-y-1.5">
+          <div className="h-3.5 w-3/4 animate-pulse rounded bg-white/15" />
+          <div className="h-3.5 w-1/2 animate-pulse rounded bg-white/10" />
+        </div>
+      ) : (
+        <>
+          <p key={currentLine} className="mt-1.5 line-clamp-2 font-display text-[17px] font-bold leading-snug text-white animate-fade-in">{currentLine}</p>
+          {nextLine && <p className="mt-0.5 line-clamp-1 text-sm font-semibold text-white/45">{nextLine}</p>}
+        </>
+      )}
+    </button>
+  );
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Main NowPlayingView
 // ─────────────────────────────────────────────────────────────────────────────
 export function NowPlayingView() {
@@ -493,7 +540,10 @@ export function NowPlayingView() {
     seek, cycleRepeat, toggleShuffle, queue, index, jumpToQueueItem,
   } = usePlayer();
   const closeOverlay = useNowPlayingClose();
+  const { navigate } = useNav();
   const { isLiked, toggle: toggleLike } = useLikes();
+  const prevSong = index > 0 ? queue[index - 1] : (repeat === 'all' ? queue[queue.length - 1] : undefined);
+  const nextSong = index < queue.length - 1 ? queue[index + 1] : (repeat === 'all' ? queue[0] : undefined);
 
   const songLiked = isLiked(current?.id ?? '');
   const [lyricsOpen,      setLyricsOpen]      = useState(false);
@@ -574,12 +624,20 @@ export function NowPlayingView() {
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-ink-950">
 
-      {/* ── Background ── */}
+      {/* ── Background: the song's own artwork, blurred (falls back to its gradient) ── */}
       <div className="absolute inset-0 scale-125">
         <div className="absolute inset-0" style={{ background: gradientStyle(current.hue, current.hue2, 160) }} />
+        {current.imageUrl && (
+          <img
+            key={current.imageUrl}
+            src={current.imageUrl}
+            alt=""
+            aria-hidden
+            className="absolute inset-0 h-full w-full object-cover opacity-80 blur-3xl animate-fade-in"
+          />
+        )}
       </div>
-      <div className="absolute inset-0 backdrop-blur-md" />
-      <div className="absolute inset-0 bg-black/65" />
+      <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/55 to-black/80" />
 
       {/* ── Full-screen shimmer — paused when not playing to save GPU ── */}
       <div aria-hidden className="absolute inset-0 z-[1] overflow-hidden pointer-events-none">
@@ -617,9 +675,9 @@ export function NowPlayingView() {
 
          <div className="min-w-0 flex-1 px-2 text-center">
            <p className="text-[10px] font-semibold uppercase tracking-wider text-white/50 sm:text-[11px]">
-             Playing from album
+             {current.album ? 'Playing from album' : 'Now playing'}
            </p>
-           <p className="line-clamp-1 text-xs font-semibold leading-tight text-white sm:text-sm">{current.album}</p>
+           <p className="line-clamp-1 text-xs font-semibold leading-tight text-white sm:text-sm">{current.album || current.artist}</p>
          </div>
 
         <div className="flex items-center gap-1">
@@ -682,18 +740,38 @@ export function NowPlayingView() {
             swipeAnim === 'enter-right'? 'swipe-enter-right': '',
           ].join(' ')}
         >
-        {/* Album art — hidden when lyrics open */}
-        <div className={`relative mx-auto w-full max-w-[300px] transition-all duration-300 ease-out
-          sm:max-w-[340px] lg:max-w-[380px]
+        {/* Album art carousel — prev / next peek from the sides; hidden when lyrics open */}
+        <div className={`relative w-full transition-all duration-300 ease-out
           ${lyricsOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+          {prevSong && (
+            <button
+              onClick={prev}
+              aria-label={`Previous: ${prevSong.title}`}
+              className="absolute left-0 top-1/2 z-0 aspect-square w-[58%] max-w-[230px] -translate-x-[78%] -translate-y-1/2 overflow-hidden rounded-2xl opacity-40 shadow-xl transition-opacity hover:opacity-60"
+            >
+              <Artwork title={prevSong.title} hue={prevSong.hue} hue2={prevSong.hue2} imageUrl={prevSong.imageUrl} className="h-full w-full" rounded="rounded-2xl" />
+            </button>
+          )}
+          {nextSong && (
+            <button
+              onClick={next}
+              aria-label={`Next: ${nextSong.title}`}
+              className="absolute right-0 top-1/2 z-0 aspect-square w-[58%] max-w-[230px] translate-x-[78%] -translate-y-1/2 overflow-hidden rounded-2xl opacity-40 shadow-xl transition-opacity hover:opacity-60"
+            >
+              <Artwork title={nextSong.title} hue={nextSong.hue} hue2={nextSong.hue2} imageUrl={nextSong.imageUrl} className="h-full w-full" rounded="rounded-2xl" />
+            </button>
+          )}
+        <div className="relative z-[1] mx-auto w-full max-w-[min(78vw,340px)] lg:max-w-[380px]">
           <div className="relative aspect-square w-full">
             <div
-              className="absolute -inset-3 rounded-3xl opacity-40 blur-2xl sm:-inset-4"
-              style={{ background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
+              className="absolute -inset-3 rounded-3xl opacity-50 blur-2xl sm:-inset-4"
+              style={current.imageUrl
+                ? { backgroundImage: `url(${current.imageUrl})`, backgroundSize: 'cover' }
+                : { background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
             />
             <div className={`relative h-full w-full overflow-hidden rounded-2xl shadow-2xl
               ring-1 ring-white/10 transition-transform duration-700 sm:rounded-3xl
-              ${isPlaying ? 'scale-[1.02]' : 'scale-100'}`}>
+              ${isPlaying ? 'scale-100' : 'scale-[0.94]'}`}>
               <Artwork
                 title={current.title} hue={current.hue} hue2={current.hue2}
                 imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-2xl"
@@ -702,16 +780,22 @@ export function NowPlayingView() {
             </div>
           </div>
         </div>
+        </div>
 
         {/* Title + like — hidden when lyrics open */}
-        <div className={`flex w-full max-w-[300px] items-start justify-between gap-3 px-0.5
-          transition-all duration-300 sm:max-w-[340px] lg:max-w-[380px]
+        <div className={`mt-3 flex w-full max-w-[min(86vw,380px)] items-start justify-between gap-3 px-0.5
+          transition-all duration-300 lg:max-w-[380px]
           ${lyricsOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
            <div className="min-w-0">
              <h1 className="line-clamp-2 break-words font-display text-xl font-bold leading-tight text-white sm:text-2xl">
                {current.title}
              </h1>
-             <p className="mt-0.5 line-clamp-1 break-words text-sm leading-snug text-white/60">{current.artist}</p>
+             <button
+               onClick={() => openArtist(current.artist, navigate)}
+               className="mt-0.5 line-clamp-1 break-words text-left text-[15px] leading-snug text-white/65 underline-offset-2 hover:text-white hover:underline"
+             >
+               {current.artist}
+             </button>
            </div>
           <button
             onClick={() => current && toggleLike(current)}
@@ -728,9 +812,9 @@ export function NowPlayingView() {
       {/* ── Transport ── */}
       <div
         className="relative z-10 shrink-0 px-4 pt-1 sm:px-8 lg:px-16"
-        style={{ paddingBottom: 'max(32px, env(safe-area-inset-bottom, 32px))' }}
+        style={{ paddingBottom: 'max(20px, env(safe-area-inset-bottom, 20px))' }}
       >
-        <div className="mx-auto w-full max-w-xs space-y-2 sm:max-w-[340px] sm:space-y-3 lg:max-w-[380px]">
+        <div className="mx-auto w-full max-w-[min(86vw,380px)] space-y-2 sm:space-y-3">
           {/* SeekBar subscribes to position internally */}
           <SeekBar seek={seek} songDuration={current.duration} />
           <div className="flex items-center justify-between">
@@ -762,6 +846,9 @@ export function NowPlayingView() {
               {repeat === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
             </button>
           </div>
+          {!lyricsOpen && (
+            <LyricsPreview lines={lyricsLines} status={lyricsStatus} onOpen={() => setLyricsOpen(true)} />
+          )}
         </div>
       </div>
 

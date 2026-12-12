@@ -65,7 +65,7 @@ export const SongRowCard = memo(function SongRowCard({
   return (
     <button
       onClick={onPlay}
-      className="group flex items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-white/5"
+      className="group flex w-full min-w-0 items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-white/5"
     >
       <div className="relative h-12 w-12 shrink-0">
         <Artwork title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl} className="h-full w-full" rounded="rounded-lg" />

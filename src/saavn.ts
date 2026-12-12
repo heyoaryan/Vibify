@@ -109,7 +109,9 @@ function mapSong(s: ApiSong): Song | null {
   const src = pickUrl(s.downloadUrl);
   if (!src) return null;
 
-  const artist = decodeHtml(s.artists?.primary?.[0]?.name ?? 'Unknown');
+  // Show up to 3 primary artists ("Mithoon, Arijit Singh") instead of only the first
+  const names = (s.artists?.primary ?? []).map(a => decodeHtml(a.name)).filter(Boolean);
+  const artist = names.length ? [...new Set(names)].slice(0, 3).join(', ') : 'Unknown';
   const hash = s.id.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
   const image500 = s.image?.find(i => i.quality === '500x500')?.url
     ?? s.image?.[s.image.length - 1]?.url

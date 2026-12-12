@@ -72,7 +72,8 @@ const decode = (s: unknown) => String(s ?? '').replace(/&(quot|amp|lt|gt|#0?39|a
 
 function images(url: unknown) {
   const u = String(url ?? '').replace(/^http:/, 'https:');
-  if (!u) return [];
+  // JioSaavn's grey "default" artwork means there is no real image
+  if (!u || /\/_i\/3\.0\/.*default/i.test(u)) return [];
   const re = /\d{2,3}x\d{2,3}/;
   if (!re.test(u)) return [{ quality: '500x500', url: u }];
   return ['50x50', '150x150', '500x500'].map(quality => ({ quality, url: u.replace(re, quality) }));
@@ -195,8 +196,19 @@ export default handle(async (req, res) => {
         saavn('search.getPlaylistResults', { q: query, p: 1, n: 12 }).catch(() => ({})),
       ]);
       const list = (x: Any) => (Array.isArray(x.results) ? x.results : []).map(mapCollection);
+      // Drop "A & B" / "A|B" combo pseudo-artists without a photo; keep real artist pages
+      const allArtists = list(artists);
+      const seenArtist = new Map<string, ReturnType<typeof mapCollection>>();
+      for (const a of allArtists) {
+        if (!(a.image.length > 0 || !/[&|,]/.test(a.name))) continue;
+        const key = a.name.toLowerCase().replace(/\s+/g, ' ').trim();
+        const prev = seenArtist.get(key);
+        // Same name twice → keep the one that has a photo
+        if (!prev || (!prev.image.length && a.image.length)) seenArtist.set(key, a);
+      }
+      const realArtists = [...seenArtist.values()];
       cache(res, 3600);
-      res.status(200).json({ success: true, data: { albums: list(albums), artists: list(artists), playlists: list(playlists) } });
+      res.status(200).json({ success: true, data: { albums: list(albums), artists: realArtists, playlists: list(playlists) } });
       return;
     }
 

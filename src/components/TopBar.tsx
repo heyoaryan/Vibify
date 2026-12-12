@@ -40,7 +40,7 @@ export function TopBar() {
   }, [dropdownOpen]);
 
   return (
-    <header className="sticky top-0 z-20 flex items-center px-4 py-3 sm:px-6 sm:py-4 lg:px-8 lg:py-5">
+    <header className="sticky top-0 z-20 flex items-center border-b border-white/[0.04] bg-ink-950/80 px-4 py-3 backdrop-blur-xl sm:px-6 sm:py-4 lg:px-8 lg:py-5">
 
       {/* Back — desktop only, 44×44 touch target */}
       <button

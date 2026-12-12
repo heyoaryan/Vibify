@@ -181,7 +181,8 @@ export async function fetchLyrics(
 
   // 2 & 3. Race lrclib + lyrics.ovh in parallel, 5s hard timeout
   const cleanTitle  = cleanForSearch(title);
-  const cleanArtist = cleanForSearch(artist);
+  // Songs can list several artists ("Mithoon, Arijit Singh"); search with the first
+  const cleanArtist = cleanForSearch(artist.split(",")[0]);
 
   const controller = new AbortController();
   const timeoutId  = setTimeout(() => controller.abort(), 5000);

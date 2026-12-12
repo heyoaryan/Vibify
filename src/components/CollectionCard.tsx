@@ -3,6 +3,9 @@ import { Disc3, ListMusic, Mic2 } from 'lucide-react';
 import type { Collection } from '../saavn';
 import { useNav } from '../nav';
 
+const hueOf = (s: string) => [...s].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
+const initials = (s: string) => s.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join('');
+
 /** Album / playlist / artist tile that opens the collection screen. */
 export const CollectionCard = memo(function CollectionCard({ item }: { item: Collection }) {
   const { navigate } = useNav();
@@ -22,6 +25,13 @@ export const CollectionCard = memo(function CollectionCard({ item }: { item: Col
             decoding="async"
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
+        ) : item.type === 'artist' ? (
+          <div
+            className="grid h-full w-full place-items-center font-display text-3xl font-bold text-white/90"
+            style={{ background: `linear-gradient(135deg, hsl(${hueOf(item.name)} 45% 32%), hsl(${(hueOf(item.name) + 60) % 360} 40% 18%))` }}
+          >
+            {initials(item.name)}
+          </div>
         ) : (
           <div className="grid h-full w-full place-items-center text-ink-500"><Icon size={32} /></div>
         )}

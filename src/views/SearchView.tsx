@@ -780,6 +780,19 @@ export const SearchView = memo(function SearchView() {
         </div>
       )}
 
+      {/* ── Top songs first ── */}
+      {showResults && (
+        <section>
+          <div className="mb-2 flex items-baseline gap-2">
+            <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">Songs</h2>
+            <span className="text-xs text-ink-500">
+              {totalRemote > results.length ? `${totalRemote.toLocaleString()} found` : `${results.length} found`}
+            </span>
+          </div>
+          <div className="space-y-1">{resultRows.slice(0, 5)}</div>
+        </section>
+      )}
+
       {/* ── Artists / albums / playlists ── */}
       {query.trim() && collections && (
         <>
@@ -789,25 +802,16 @@ export const SearchView = memo(function SearchView() {
         </>
       )}
 
-      {/* ── Results ── */}
-      {showResults && (
+      {/* ── All songs (A–Z, paged) ── */}
+      {showResults && resultRows.length > 5 && (
         <section>
           <div className="mb-2 flex items-baseline gap-2">
-            <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">
-              {(() => {
-                const q = query.trim().toLowerCase();
-                const artistMatch = results.filter(s => s.artist.toLowerCase().includes(q));
-                if (results.length >= 3 && artistMatch.length >= Math.ceil(results.length * 0.6)) {
-                  return <><span className="text-brand-400">{results[0].artist}</span></>;
-                }
-                return 'Results';
-              })()}
-            </h2>
+            <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">More songs</h2>
             <span className="text-xs text-ink-500">
-              {totalRemote > results.length ? `${results.length} of ${totalRemote.toLocaleString()} songs` : `${results.length} songs`}
+              {totalRemote > results.length ? `${results.length} of ${totalRemote.toLocaleString()}` : `${results.length} songs`}
             </span>
           </div>
-          <div className="space-y-1">{resultRows}</div>
+          <div className="space-y-1">{resultRows.slice(5)}</div>
           {hasMore && (
             <div className="flex justify-center py-5">
               <button

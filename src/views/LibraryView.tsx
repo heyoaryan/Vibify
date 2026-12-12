@@ -1,5 +1,7 @@
-import { Heart, Play, Pause, Music2 } from 'lucide-react';
-import { memo } from 'react';
+import { Heart, Play, Pause, Music2, Search, Shuffle } from 'lucide-react';
+import { memo, useMemo, useState } from 'react';
+import { useNav } from '../nav';
+import { shuffleArray } from '../lib';
 import { useLikes } from '../likes';
 import { usePlayer } from '../player';
 import { Artwork } from '../components/Artwork';
@@ -9,7 +11,20 @@ export const LibraryView = memo(function LibraryView() {
   const { likedSongs, toggle: toggleLike } = useLikes();
   const { playSongs, current, isPlaying, togglePlay, jumpToQueueItem, queue } = usePlayer();
 
+  const { navigate } = useNav();
+  const [filter, setFilter] = useState('');
   const isLikedQueueActive = current != null && likedSongs.some(s => s.id === current.id);
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return likedSongs;
+    return likedSongs.filter(s => `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(q));
+  }, [likedSongs, filter]);
+
+  const handleShuffle = () => {
+    if (!likedSongs.length) return;
+    const list = shuffleArray(likedSongs);
+    playSongs(list, list[0].id);
+  };
 
   const handlePlayAll = () => {
     if (!likedSongs.length) return;
@@ -20,7 +35,7 @@ export const LibraryView = memo(function LibraryView() {
   const handlePlaySong = (songId: string) => {
     const inQueue = queue.findIndex(s => s.id === songId) !== -1;
     if (isLikedQueueActive && inQueue) jumpToQueueItem(songId);
-    else playSongs(likedSongs, songId);
+    else playSongs(filter ? shown : likedSongs, songId);
   };
 
   const hue1 = likedSongs.length ? likedSongs[0].hue  : 330;
@@ -80,6 +95,24 @@ export const LibraryView = memo(function LibraryView() {
             <span className="text-sm font-semibold text-ink-200">
               {isLikedQueueActive && isPlaying ? 'Pause' : 'Play all'}
             </span>
+            <button
+              onClick={handleShuffle}
+              aria-label="Shuffle play"
+              className="ml-auto flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-4 py-2 text-sm font-semibold text-ink-100 transition hover:bg-white/[0.1] active:scale-95"
+            >
+              <Shuffle size={15} /> Shuffle
+            </button>
+          </div>
+        )}
+        {likedSongs.length > 6 && (
+          <div className="relative mt-4">
+            <Search size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" />
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Find in liked songs"
+              className="w-full rounded-xl border border-white/10 bg-black/20 py-2.5 pl-10 pr-3 text-sm text-ink-50 placeholder:text-ink-400 outline-none focus:border-brand-400/40"
+            />
           </div>
         )}
       </div>
@@ -97,10 +130,19 @@ export const LibraryView = memo(function LibraryView() {
                 Tap the <Heart size={11} className="inline-block align-middle" /> on any song to save it here.
               </p>
             </div>
+            <button
+              onClick={() => navigate({ name: 'search' })}
+              className="mt-1 flex items-center gap-2 rounded-full bg-brand-400 px-5 py-2.5 text-sm font-semibold text-ink-950 shadow-glow transition hover:scale-105 active:scale-95"
+            >
+              <Search size={15} /> Find songs
+            </button>
           </div>
         ) : (
           <ul className="space-y-0.5">
-            {likedSongs.map((song, i) => {
+            {filter && shown.length === 0 && (
+              <li className="py-10 text-center text-sm text-ink-400">No liked songs match "{filter}"</li>
+            )}
+            {shown.map((song, i) => {
               const isCurrent = current?.id === song.id;
               const playing   = isCurrent && isPlaying;
 
@@ -143,7 +185,7 @@ export const LibraryView = memo(function LibraryView() {
                         {song.title}
                       </p>
                       <p className="mt-0.5 line-clamp-1 text-xs text-ink-400">
-                        {song.artist} · {song.album}
+                        {song.album ? `${song.artist} · ${song.album}` : song.artist}
                       </p>
                     </button>
 
