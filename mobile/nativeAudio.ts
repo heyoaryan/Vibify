@@ -73,7 +73,7 @@ export class NativeAudioController {
   private endedSentAt = 0;
   /** After we load/skip, ignore stray track changes until the player reaches our target. */
   private settleUntil = 0;
-  private reconcileTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconcilePending = false;
   private followed = new Map<string, number>(); // songs we told the website about → when
   /** Last known position of the playing item — tells a natural song end from a skip. */
   private lastTime = 0;
@@ -82,7 +82,7 @@ export class NativeAudioController {
   private meta: WebMeta | null = null;
   private metaBySrc = new Map<string, WebMeta>(); // name / artist / art of every queued song
   private shownMeta: WebMeta | null = null;      // what the lock screen shows now
-  private metaTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastMetaAt = 0;
   private subs: Array<{ remove: () => void }> = [];
 
   constructor(private emit: (e: NativeAudioEvent) => void) {}
@@ -105,6 +105,10 @@ export class NativeAudioController {
       }
       this.lastTime = s.currentTime || 0;
       if (s.duration > 0) this.lastDuration = s.duration;
+      // Status reports keep coming while the phone is locked (JS timers don't),
+      // so they drive the delayed work
+      this.flushMeta();
+      this.reconcile();
       this.emit({
         kind: 'status',
         currentTime: s.currentTime || 0,
@@ -124,7 +128,7 @@ export class NativeAudioController {
       if (Date.now() < this.settleUntil) {
         // stray transitions while we clear / add / skip (e.g. to index 0). Check
         // once things settle, in case a real button press happened meanwhile.
-        this.scheduleReconcile();
+        this.reconcilePending = true;
         return;
       }
       this.follow(currentIndex, wasNearEnd && currentIndex === previousIndex + 1, currentIndex > previousIndex ? 1 : -1);
@@ -151,15 +155,22 @@ export class NativeAudioController {
   private pushMeta(m: WebMeta | null) {
     if (!m) return;
     this.meta = m;
-    if (!this.lockScreenActive) return;
-    if (this.metaTimer) clearTimeout(this.metaTimer);
-    this.metaTimer = setTimeout(safe(() => {
-      this.metaTimer = null;
-      const want = this.meta;
-      if (!want || sameMeta(want, this.shownMeta) || !this.playlist) return;
-      this.shownMeta = want;
-      this.playlist.updateLockScreenMetadata(toMeta(want));
-    }), 350);
+    this.flushMeta();
+  }
+
+  /**
+   * Send the wanted name / art to the lock screen if it isn't showing yet.
+   * At most one update per 400 ms; anything newer waits for the next player
+   * status report (every 500 ms, also while the phone is locked — JS timers
+   * are paused then, which is why the name used to get stuck).
+   */
+  private flushMeta() {
+    const want = this.meta;
+    if (!want || !this.lockScreenActive || !this.playlist || sameMeta(want, this.shownMeta)) return;
+    if (Date.now() - this.lastMetaAt < 400) return;
+    this.lastMetaAt = Date.now();
+    this.shownMeta = want;
+    this.playlist.updateLockScreenMetadata(toMeta(want));
   }
 
   /** Tell the website which song the player is on now. */
@@ -173,16 +184,13 @@ export class NativeAudioController {
     this.emit({ kind: 'track', src, natural, dir });
   }
 
-  private scheduleReconcile() {
-    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
-    this.reconcileTimer = setTimeout(safe(() => {
-      this.reconcileTimer = null;
-      const pl = this.playlist;
-      if (!pl) return;
-      if (Date.now() < this.settleUntil) { this.scheduleReconcile(); return; }
-      const i = pl.currentIndex;
-      if (i >= 0 && i !== this.index) this.follow(i, false, i > this.index ? 1 : -1);
-    }), Math.max(50, this.settleUntil - Date.now() + 100));
+  /** After our own changes settle: did a real button press happen meanwhile? */
+  private reconcile() {
+    const pl = this.playlist;
+    if (!this.reconcilePending || !pl || Date.now() < this.settleUntil) return;
+    this.reconcilePending = false;
+    const i = pl.currentIndex;
+    if (i >= 0 && i !== this.index) this.follow(i, false, i > this.index ? 1 : -1);
   }
 
   private sendEnded() {
@@ -316,8 +324,6 @@ export class NativeAudioController {
   }
 
   destroy() {
-    if (this.reconcileTimer) clearTimeout(this.reconcileTimer);
-    if (this.metaTimer) clearTimeout(this.metaTimer);
     this.subs.forEach(s => { try { s.remove(); } catch { /* ignore */ } });
     try { this.playlist?.destroy(); } catch { /* ignore */ }
     this.playlist = null;
