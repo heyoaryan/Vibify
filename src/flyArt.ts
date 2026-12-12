@@ -19,6 +19,49 @@ function visibleEl(selector: string): HTMLElement | null {
 export const NP_ART = '[data-np-art]';
 export const MINI_ART = '[data-mini-art]';
 
+type Box = { left: number; top: number; width: number; height: number };
+
+/** Remember where the visible art is now (to fly from it after the layout changes). */
+export function snapshotArt(selector: string): { box: Box; src: string; radius: number } | null {
+  const el = visibleEl(selector);
+  const raw = el?.querySelector('img')?.currentSrc;
+  if (!el || !raw) return null;
+  const r = el.getBoundingClientRect();
+  const radius = parseFloat(getComputedStyle(el.querySelector('img')?.parentElement ?? el).borderTopLeftRadius) || 16;
+  return { box: { left: r.left, top: r.top, width: r.width, height: r.height }, src: raw.replace(/\d{2,3}x\d{2,3}(?=[.-])/, '500x500'), radius };
+}
+
+/** Fly a copy of the art from a remembered box to the element now matching `toSel`. */
+export function flyFromBox(from: { box: Box; src: string; radius: number }, toSel: string, duration = 520): Promise<boolean> {
+  const to = visibleEl(toSel);
+  if (!to || typeof Element.prototype.animate !== 'function') return Promise.resolve(false);
+  const b = to.getBoundingClientRect();
+  const toRadius = parseFloat(getComputedStyle(to.querySelector('img')?.parentElement ?? to).borderTopLeftRadius) || 12;
+  return animateBetween(from.box, b, from.src, from.radius, toRadius, [to], duration);
+}
+
+function animateBetween(a: Box, b: Box, src: string, fromRadius: number, toRadius: number, hide: HTMLElement[], duration: number): Promise<boolean> {
+  const L = b.width >= a.width ? b : a; // lay out at the larger box: sharp, transform-only
+  const at = (r: Box) => `translate(${r.left - L.left}px, ${r.top - L.top}px) scale(${r.width / L.width}, ${r.height / L.height})`;
+  const img = document.createElement('img');
+  img.src = src;
+  img.alt = '';
+  img.decoding = 'sync';
+  Object.assign(img.style, {
+    position: 'fixed', left: `${L.left}px`, top: `${L.top}px`, width: `${L.width}px`, height: `${L.height}px`,
+    objectFit: 'cover', zIndex: '300', pointerEvents: 'none', transformOrigin: 'top left',
+    borderRadius: `${L === b ? toRadius : fromRadius}px`,
+    boxShadow: LITE ? 'none' : '0 24px 60px rgba(0,0,0,0.55)', willChange: 'transform',
+  } as CSSStyleDeclaration);
+  document.body.appendChild(img);
+  hide.forEach(el => { el.style.visibility = 'hidden'; });
+  const anim = img.animate([{ transform: at(a) }, { transform: at(b) }], { duration, easing: EASE, fill: 'forwards' });
+  return anim.finished.then(() => true, () => true).finally(() => {
+    hide.forEach(el => { el.style.visibility = ''; });
+    img.remove();
+  });
+}
+
 /** Animate art from `fromSel` to `toSel`. Resolves when done; false if not possible. */
 export function flyArt(fromSel: string, toSel: string, duration = 440): Promise<boolean> {
   const from = visibleEl(fromSel);

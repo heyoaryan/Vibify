@@ -92,9 +92,11 @@ export default {
           '100%': { transform: 'translateY(92%) scaleY(0.08) scaleX(0.92)', opacity: '0', borderRadius: '20px' },
         },
         // Now Playing appears behind the flying artwork
+        // opacity only: the album art flies into place while this runs, so the
+        // screen must not move under it (it used to land, then shift 24px)
         'np-fade-in': {
-          '0%':   { opacity: '0', transform: 'translateY(24px)' },
-          '100%': { opacity: '1', transform: 'translateY(0)' },
+          '0%':   { opacity: '0' },
+          '100%': { opacity: '1' },
         },
         'np-fade-out': {
           '0%':   { opacity: '1', transform: 'translateY(0)' },

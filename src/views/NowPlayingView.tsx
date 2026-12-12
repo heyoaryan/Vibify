@@ -4,7 +4,7 @@ import {
   X,
   ChevronUp, History, Sparkles,
 } from 'lucide-react';
-import { useState, useEffect, useRef, memo, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, memo, useMemo } from 'react';
 import { openArtist } from '../openArtist';
 
 // ─── Shimmer keyframes — injected once ───────────────────────────────────────
@@ -45,6 +45,8 @@ import { getSettings } from '../settings';
 import { openSongMenu } from '../components/SongMenu';
 import { BlurBg } from '../components/BlurBg';
 import { LITE } from '../lite';
+import { toast } from '../toast';
+import { flyFromBox, snapshotArt, NP_ART } from '../flyArt';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared backdrop + portal wrapper
@@ -498,7 +500,7 @@ export function NowPlayingView() {
 
   const handleTouchEnd = (e: React.TouchEvent) => {
     if (touchStartX.current === null || touchStartY.current === null) return;
-    if (lyricsOpen || queueOpen) return;
+    if (showLyrics || queueOpen) return;
     if (swipeLocked.current) return;
 
     const dx = e.changedTouches[0].clientX - touchStartX.current;
@@ -512,6 +514,31 @@ export function NowPlayingView() {
     swipeLocked.current = true;
     if (dx < 0) next(); else prev(); // the carousel glides to the new cover
     setTimeout(() => { swipeLocked.current = false; }, 450);
+  };
+
+  // A song without lyrics never switches to the lyrics layout: the art stays put
+  const noLyrics = lyricsStatus === 'none';
+  const showLyrics = lyricsOpen && !noLyrics;
+  const desktopLyrics = showLyrics && isDesktop;
+
+  // Desktop: the art flies between the centre and the lyrics column. Its old box
+  // is read during the render that switches layouts (the DOM is still the old one)
+  // and the flight starts once the new layout is in place.
+  const prevDesktopLyrics = useRef(desktopLyrics);
+  const flyFrom = useRef<ReturnType<typeof snapshotArt>>(null);
+  if (prevDesktopLyrics.current !== desktopLyrics) {
+    prevDesktopLyrics.current = desktopLyrics;
+    flyFrom.current = snapshotArt(NP_ART);
+  }
+  useLayoutEffect(() => {
+    const from = flyFrom.current;
+    flyFrom.current = null;
+    if (from) flyFromBox(from, NP_ART, 560);
+  }, [desktopLyrics]);
+
+  const toggleLyrics = () => {
+    if (!lyricsOpen && noLyrics) { toast('No lyrics for this song'); return; }
+    setLyricsOpen(v => !v);
   };
 
   if (!current) {
@@ -557,7 +584,6 @@ export function NowPlayingView() {
           </div>
   );
 
-  const desktopLyrics = lyricsOpen && isDesktop;
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-ink-950">
@@ -594,12 +620,12 @@ export function NowPlayingView() {
 
         <div className="flex items-center gap-1">
           <button
-            onClick={() => setLyricsOpen(v => !v)}
+            onClick={toggleLyrics}
             aria-label="Lyrics"
-            aria-pressed={lyricsOpen}
+            aria-pressed={showLyrics}
             className={`grid h-10 w-10 place-items-center rounded-full backdrop-blur sm:h-11 sm:w-11
               transition-all hover:scale-105 active:scale-95
-              ${lyricsOpen ? 'bg-brand-400/30 text-brand-300' : 'bg-white/10 text-white'}`}
+              ${showLyrics ? 'bg-brand-400/30 text-brand-300' : 'bg-white/10 text-white'}`}
           >
             <Mic2 size={16} />
           </button>
@@ -692,7 +718,7 @@ export function NowPlayingView() {
       >
 
         {/* LyricsPanel subscribes to position internally — keeps body from re-rendering at 60fps */}
-        {lyricsOpen && !desktopLyrics && (
+        {showLyrics && !desktopLyrics && (
           <div className="absolute inset-0 z-10">
             <LyricsPanel
               seek={seek}
@@ -708,14 +734,14 @@ export function NowPlayingView() {
         {/* Swipeable card — artwork carousel + title */}
         <div className="flex w-full flex-col items-center gap-3 sm:gap-4">
         <div className={`relative w-full transition-opacity duration-300 ease-out
-          ${lyricsOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+          ${showLyrics ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
           <ArtCarousel queue={queue} index={index} isPlaying={isPlaying} onPrev={prev} onNext={next} />
         </div>
 
         {/* Title + like — hidden when lyrics open */}
         <div className={`mt-3 flex items-start justify-between gap-3 px-0.5 ${ART_SIZE}
           transition-all duration-300
-          ${lyricsOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+          ${showLyrics ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
            <div className="min-w-0">
              <h1 className="line-clamp-2 break-words font-display text-xl font-bold leading-tight text-white sm:text-2xl">
                {current.title}
@@ -748,7 +774,7 @@ export function NowPlayingView() {
           {/* SeekBar subscribes to position internally */}
           <SeekBar seek={seek} songDuration={current.duration} />
           {controlsRow}
-          {!lyricsOpen && (
+          {!showLyrics && (
             <LyricsPreview lines={lyricsLines} status={lyricsStatus} onOpen={() => setLyricsOpen(true)} />
           )}
         </div>

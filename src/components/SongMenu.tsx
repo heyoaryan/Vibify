@@ -3,12 +3,12 @@
  * Play next · Add to queue · Add to playlist (pick / create) · Like · Go to artist · Share
  * One <SongMenuHost /> is mounted in App inside the player + nav providers.
  */
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Check, ChevronLeft, ChevronRight, Heart, Info, ListEnd, ListPlus, ListVideo, Loader2,
   MoreHorizontal, Music2, Plus, Share2, User, X,
 } from 'lucide-react';
-import { formatTime, imgSize } from '../lib';
+import { formatTime } from '../lib';
 import type { Song } from '../types';
 import { usePlayer } from '../player';
 import { useNav } from '../nav';
@@ -18,13 +18,26 @@ import { addToPlaylist, createPlaylist, usePlaylists, type UserPlaylist } from '
 import { toast } from '../toast';
 import { Artwork } from './Artwork';
 
-type MenuState = { song: Song; mode: 'menu' | 'playlist' } | null;
+type Anchor = { top: number; left: number; right: number; bottom: number };
+type MenuState = { song: Song; mode: 'menu' | 'playlist'; anchor: Anchor | null } | null;
 let _state: MenuState = null;
 const _subs = new Set<() => void>();
 
-/** Open the actions sheet for a song (mode 'playlist' jumps straight to the picker). */
+// The button that opened the menu: on wide screens the menu pops up next to it.
+// (Safari doesn't focus buttons on click, so remember the last pressed one.)
+let _lastPress: Anchor | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', (e) => {
+    const el = (e.target as Element | null)?.closest?.('button, [role="button"]');
+    if (!el) { _lastPress = null; return; }
+    const r = el.getBoundingClientRect();
+    _lastPress = { top: r.top, left: r.left, right: r.right, bottom: r.bottom };
+  }, true);
+}
+
+/** Open the actions menu for a song (mode 'playlist' jumps straight to the picker). */
 export function openSongMenu(song: Song, mode: 'menu' | 'playlist' = 'menu') {
-  _state = { song, mode };
+  _state = { song, mode, anchor: _lastPress };
   _subs.forEach(fn => fn());
 }
 
@@ -70,10 +83,24 @@ function Row({ icon: Icon, label, onClick, trailing }: {
 }) {
   return (
     <button onClick={onClick}
-      className="flex w-full items-center gap-4 rounded-xl px-3 py-3 text-left text-[15px] font-medium text-white transition-colors hover:bg-white/[0.07] active:bg-white/10">
-      <Icon size={20} className="shrink-0 text-white/70" />
+      className="flex w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-left text-[15px] font-medium text-white transition-colors hover:bg-white/[0.08] active:bg-white/[0.12] sm:py-2 sm:text-sm">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/[0.07] text-white/80"><Icon size={17} /></span>
       <span className="flex-1">{label}</span>
       {trailing}
+    </button>
+  );
+}
+
+/** Big tap target used for the four main actions. */
+function Tile({ icon: Icon, label, onClick, active = false }: {
+  icon: typeof Heart; label: string; onClick: () => void; active?: boolean;
+}) {
+  return (
+    <button onClick={onClick}
+      className={`flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3 text-[11px] font-semibold transition active:scale-95
+        ${active ? 'bg-brand-400/15 text-brand-300' : 'bg-white/[0.06] text-white/80 hover:bg-white/[0.11] hover:text-white'}`}>
+      <Icon size={20} className={active ? 'fill-current' : ''} />
+      <span className="leading-none">{label}</span>
     </button>
   );
 }
@@ -150,27 +177,53 @@ function PlaylistPicker({ song, onDone, onBack }: { song: Song; onDone: () => vo
   );
 }
 
+const POP_W = 320;
+const isWide = () => typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches;
+
 export function SongMenuHost() {
   const [state, setState] = useState<MenuState>(_state);
   const [mode, setMode] = useState<'menu' | 'playlist'>('menu');
   const [showInfo, setShowInfo] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number; origin: string } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [tick, setTick] = useState(0);
   const { playNext, addToQueue } = usePlayer();
   const { navigate } = useNav();
   const { isLiked, toggle } = useLikes();
 
   useEffect(() => {
-    const fn = () => { setState(_state); setShowInfo(false); if (_state) setMode(_state.mode); };
+    const fn = () => { setState(_state); setShowInfo(false); setPos(null); if (_state) setMode(_state.mode); };
     _subs.add(fn);
     return () => { _subs.delete(fn); };
   }, []);
 
   useEffect(() => {
     if (!state) return;
-    // capture phase + stop: Escape closes only this sheet, not Now Playing behind it
+    // capture phase + stop: Escape closes only this menu, not Now Playing behind it
     const h = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); closeSongMenu(); } };
+    // the window size can change while open (a scrollbar going away): re-place it
+    const onResize = () => setTick(t => t + 1);
     document.addEventListener('keydown', h, true);
-    return () => document.removeEventListener('keydown', h, true);
+    window.addEventListener('resize', onResize);
+    return () => { document.removeEventListener('keydown', h, true); window.removeEventListener('resize', onResize); };
   }, [state]);
+
+  const popover = !!state?.anchor && isWide();
+
+  // Wide screens: place the menu next to the button that opened it, flipping
+  // above it when there's no room below and staying inside the window.
+  useLayoutEffect(() => {
+    if (!state || !popover || !state.anchor || !panelRef.current) return;
+    const a = state.anchor;
+    const h = panelRef.current.offsetHeight;
+    const m = 12, vw = window.innerWidth, vh = window.innerHeight;
+    const below = a.bottom + 8, above = a.top - 8 - h;
+    const fitsBelow = below + h <= vh - m;
+    const top = fitsBelow ? below : Math.max(m, above >= m ? above : vh - m - h);
+    const left = Math.min(Math.max(m, a.right - POP_W), vw - m - POP_W);
+    const originX = a.right - left > POP_W / 2 ? 'right' : 'left';
+    setPos({ top, left, origin: `${fitsBelow ? 'top' : 'bottom'} ${originX}` });
+  }, [state, popover, mode, showInfo, tick]);
 
   if (!state) return null;
   const { song } = state;
@@ -187,56 +240,52 @@ export function SongMenuHost() {
     closeSongMenu();
   };
 
-  return (
-    <div className="fixed inset-0 z-[90] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Song options">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={closeSongMenu} />
-      <div className="no-scrollbar relative z-10 max-h-[90dvh] w-full overflow-y-auto rounded-t-[26px] border border-white/10 bg-ink-900/95 p-4 pb-[max(16px,env(safe-area-inset-bottom))] shadow-2xl backdrop-blur-2xl animate-sheet-up
-        sm:max-w-sm sm:rounded-3xl sm:animate-sheet-in">
+  const meta = [song.album && song.album !== song.title ? song.album : '', song.year > 0 ? String(song.year) : '', song.duration > 0 ? formatTime(song.duration) : '']
+    .filter(Boolean).join(' · ');
 
-        {/* Song header — artwork-tinted */}
-        <div className="relative -mx-4 -mt-4 mb-3 overflow-hidden px-4 pb-4 pt-4 sm:pt-5">
-          {song.imageUrl && (
-            <img src={imgSize(song.imageUrl, 50)} alt="" aria-hidden
-              className="lite-hide pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-40 blur-2xl" />
-          )}
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent to-ink-900/95" />
-          <div className="relative mx-auto mb-3 h-[5px] w-10 rounded-full bg-white/25 sm:hidden" />
-          <div className="relative flex items-center gap-3.5">
-            <Artwork title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl}
-              className="h-16 w-16 shrink-0 shadow-xl" rounded="rounded-xl" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-display text-[17px] font-bold text-white">{song.title}</p>
-              <p className="truncate text-sm text-white/65">{song.artist}</p>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {song.album && song.album !== song.title && (
-                  <span className="max-w-[160px] truncate rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white/70">{song.album}</span>
-                )}
-                {song.year > 0 && <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white/70">{song.year}</span>}
-                {song.duration > 0 && <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white/70">{formatTime(song.duration)}</span>}
-              </div>
-            </div>
-            <button onClick={closeSongMenu} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center self-start rounded-full bg-white/10 text-white/70 hover:bg-white/20">
-              <X size={16} />
-            </button>
-          </div>
+  const body = (
+    <>
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <Artwork title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl}
+          className={`${popover ? 'h-12 w-12' : 'h-16 w-16'} shrink-0 shadow-lg`} rounded="rounded-xl" />
+        <div className="min-w-0 flex-1">
+          <p className={`truncate font-display font-bold text-white ${popover ? 'text-[15px]' : 'text-[17px]'}`}>{song.title}</p>
+          <p className="truncate text-[13px] text-white/60">{song.artist}</p>
+          {meta && <p className="mt-0.5 truncate text-[11px] font-medium text-white/40">{meta}</p>}
         </div>
+        {!popover && (
+          <button onClick={closeSongMenu} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center self-start rounded-full bg-white/10 text-white/70 hover:bg-white/20">
+            <X size={16} />
+          </button>
+        )}
+      </div>
 
-        {mode === 'playlist' ? (
+      {mode === 'playlist' ? (
+        <div className="mt-4">
           <PlaylistPicker song={song} onDone={closeSongMenu} onBack={state.mode === 'menu' ? () => setMode('menu') : undefined} />
-        ) : (
-          <div className="space-y-0.5">
-            <Row icon={ListVideo} label="Play next" onClick={() => { playNext(song); toast('Playing next'); closeSongMenu(); }} />
-            <Row icon={ListEnd} label="Add to queue" onClick={() => { addToQueue(song); toast('Added to queue'); closeSongMenu(); }} />
-            <Row icon={ListPlus} label="Add to playlist" onClick={() => setMode('playlist')}
-              trailing={<ChevronRight size={18} className="text-white/40" />} />
-            <Row icon={Heart} label={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+        </div>
+      ) : (
+        <>
+          {/* Main actions */}
+          <div className="mt-4 grid grid-cols-4 gap-2">
+            <Tile icon={ListVideo} label="Play next" onClick={() => { playNext(song); toast('Playing next'); closeSongMenu(); }} />
+            <Tile icon={ListEnd} label="Queue" onClick={() => { addToQueue(song); toast('Added to queue'); closeSongMenu(); }} />
+            <Tile icon={Heart} label={liked ? 'Liked' : 'Like'} active={liked}
               onClick={() => { toggle(song); toast(liked ? 'Removed from Liked Songs' : 'Added to Liked Songs'); closeSongMenu(); }} />
+            <Tile icon={Share2} label="Share" onClick={share} />
+          </div>
+
+          <div className="my-3 h-px bg-white/[0.07]" />
+
+          <div className="space-y-0.5">
+            <Row icon={ListPlus} label="Add to playlist" onClick={() => setMode('playlist')}
+              trailing={<ChevronRight size={17} className="text-white/35" />} />
             <Row icon={User} label="Go to artist" onClick={() => { closeSongMenu(); openArtist(song.artist, navigate); }} />
-            <Row icon={Share2} label="Share" onClick={share} />
             <Row icon={Info} label="Song info" onClick={() => setShowInfo(v => !v)}
-              trailing={<ChevronRight size={18} className={`text-white/40 transition-transform ${showInfo ? 'rotate-90' : ''}`} />} />
+              trailing={<ChevronRight size={17} className={`text-white/35 transition-transform ${showInfo ? 'rotate-90' : ''}`} />} />
             {showInfo && (
-              <dl className="mx-3 mb-1 mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-xl bg-white/[0.05] px-4 py-3 text-sm">
+              <dl className="mx-1 mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-xl bg-white/[0.05] px-4 py-3 text-[13px] animate-fade-in">
                 {([['Title', song.title], ['Artist', song.artist], ['Album', song.album], ['Year', song.year ? String(song.year) : ''],
                   ['Length', song.duration ? formatTime(song.duration) : ''], ['Language', song.genre]] as const)
                   .filter(([, v]) => v)
@@ -249,7 +298,32 @@ export function SongMenuHost() {
               </dl>
             )}
           </div>
-        )}
+        </>
+      )}
+    </>
+  );
+
+  if (popover) {
+    return (
+      <div className="fixed inset-0 z-[90]" role="dialog" aria-modal="true" aria-label="Song options">
+        {/* invisible: click anywhere outside to close, the page stays visible */}
+        <div className="absolute inset-0" onClick={closeSongMenu} onContextMenu={(e) => { e.preventDefault(); closeSongMenu(); }} />
+        <div ref={panelRef}
+          style={{ width: POP_W, top: pos?.top ?? -9999, left: pos?.left ?? -9999, transformOrigin: pos?.origin }}
+          className={`no-scrollbar absolute max-h-[calc(100dvh-24px)] overflow-y-auto rounded-[22px] border border-white/10 bg-ink-850/[0.98] p-3.5
+            shadow-[0_24px_70px_-12px_rgba(0,0,0,0.8)] ring-1 ring-black/40 ${pos ? 'animate-scale-in' : 'opacity-0'}`}>
+          {body}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 z-[90] flex items-end justify-center" role="dialog" aria-modal="true" aria-label="Song options">
+      <div className="absolute inset-0 bg-black/60 animate-fade-in" onClick={closeSongMenu} />
+      <div className="no-scrollbar relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-[28px] border border-b-0 border-white/10 bg-ink-900 px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-2.5 shadow-2xl animate-sheet-up">
+        <div className="mx-auto mb-4 h-[5px] w-10 rounded-full bg-white/20" />
+        {body}
       </div>
     </div>
   );
