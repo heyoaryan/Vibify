@@ -439,7 +439,9 @@ const LyricsPanel = memo(function LyricsPanel({
   songTitle,
   artist,
   imageUrl,
+  variant,
 }: {
+  variant?: 'mobile' | 'desktop';
   seek: (s: number) => void;
   lyricsLines: import('../lyrics').LyricLine[];
   lyricsStatus: import('../lyricsApi').LyricsFetchStatus;
@@ -457,6 +459,7 @@ const LyricsPanel = memo(function LyricsPanel({
       songTitle={songTitle}
       artist={artist}
       imageUrl={imageUrl}
+      variant={variant}
     />
   );
 });
@@ -484,6 +487,22 @@ const SeekBar = memo(function SeekBar({
     </div>
   );
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// useIsDesktop — true on wide screens (lg breakpoint), where lyrics get the
+// Apple Music style two-column layout.
+// ─────────────────────────────────────────────────────────────────────────────
+function useIsDesktop() {
+  const query = '(min-width: 1024px)';
+  const [is, setIs] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setIs(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return is;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LyricsPreview — small card under the controls with the current synced line.
@@ -555,6 +574,7 @@ export function NowPlayingView() {
   const [lyricsOpen,      setLyricsOpen]      = useState(false);
   const [queueOpen,       setQueueOpen]       = useState(false);
   const [actionSheetOpen, setActionSheetOpen] = useState(false);
+  const isDesktop = useIsDesktop();
 
   // ── Lyrics — fetched in background by LyricsPrefetcher in App.tsx.
   //    useLyrics() reads from the same cache so result is instant when
@@ -626,6 +646,40 @@ export function NowPlayingView() {
       </div>
     );
   }
+
+  const controlsRow = (
+          <div className="flex items-center justify-between">
+            <button onClick={toggleShuffle} aria-label="Shuffle"
+              className={`grid h-11 w-11 place-items-center rounded-full transition-colors
+                ${shuffle ? 'text-brand-400' : 'text-white/55 hover:text-white'}`}>
+              <Shuffle size={18} />
+            </button>
+            <button onClick={prev} aria-label="Previous"
+              className="grid h-11 w-11 place-items-center rounded-full text-white
+                transition-transform hover:scale-110 active:scale-95">
+              <SkipBack size={26} className="fill-current" />
+            </button>
+            <button onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}
+              className="grid h-14 w-14 place-items-center rounded-full bg-white text-ink-950
+                shadow-xl transition-transform hover:scale-105 active:scale-95">
+              {isPlaying
+                ? <Pause size={24} className="fill-ink-950" />
+                : <Play  size={24} className="fill-ink-950 translate-x-[1px]" />}
+            </button>
+            <button onClick={next} aria-label="Next"
+              className="grid h-11 w-11 place-items-center rounded-full text-white
+                transition-transform hover:scale-110 active:scale-95">
+              <SkipForward size={26} className="fill-current" />
+            </button>
+            <button onClick={cycleRepeat} aria-label="Repeat"
+              className={`grid h-11 w-11 place-items-center rounded-full transition-colors
+                ${repeat !== 'off' ? 'text-brand-400' : 'text-white/55 hover:text-white'}`}>
+              {repeat === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
+            </button>
+          </div>
+  );
+
+  const desktopLyrics = lyricsOpen && isDesktop;
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-ink-950">
@@ -716,16 +770,77 @@ export function NowPlayingView() {
         </div>
       </div>
 
+      {/* ── Desktop lyrics: artwork + controls left, big lyrics right (Apple Music style) ── */}
+      {desktopLyrics && (
+        <div className="relative z-10 grid min-h-0 flex-1 grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-10 px-12 pb-6 xl:px-20">
+          <div className="flex min-h-0 flex-col items-center justify-center">
+            <div className="w-full max-w-[400px]">
+              <div className="relative aspect-square w-full">
+                <div
+                  className="absolute -inset-4 rounded-3xl opacity-50 blur-2xl"
+                  style={current.imageUrl
+                    ? { backgroundImage: `url(${current.imageUrl})`, backgroundSize: 'cover' }
+                    : { background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
+                />
+                <div className={`relative h-full w-full overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/10 transition-transform duration-700 ${isPlaying ? 'scale-100' : 'scale-[0.95]'}`}>
+                  <Artwork title={current.title} hue={current.hue} hue2={current.hue2} imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-xl" />
+                </div>
+              </div>
+              <div className="mt-8 flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-lg font-semibold text-white">{current.title}</p>
+                  <button
+                    onClick={() => openArtist(current.artist, navigate)}
+                    className="block max-w-full truncate text-left text-[15px] text-white/60 hover:text-white hover:underline"
+                  >
+                    {current.artist}
+                  </button>
+                </div>
+                <button
+                  onClick={() => toggleLike(current)}
+                  aria-label={songLiked ? 'Unlike' : 'Like'}
+                  className={`grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 transition-colors ${songLiked ? 'text-accent-400' : 'text-white/80 hover:text-white'}`}
+                >
+                  <Heart size={18} className={songLiked ? 'fill-accent-400' : ''} />
+                </button>
+                <button
+                  onClick={() => setActionSheetOpen(true)}
+                  aria-label="More options"
+                  className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 text-white/80 hover:text-white"
+                >
+                  <MoreHorizontal size={18} />
+                </button>
+              </div>
+              <div className="mt-5 space-y-3">
+                <SeekBar seek={seek} songDuration={current.duration} />
+                {controlsRow}
+              </div>
+            </div>
+          </div>
+          <div className="min-h-0">
+            <LyricsPanel
+              seek={seek}
+              lyricsLines={lyricsLines}
+              lyricsStatus={lyricsStatus}
+              songTitle={current.title}
+              artist={current.artist}
+              imageUrl={current.imageUrl}
+              variant="desktop"
+            />
+          </div>
+        </div>
+      )}
+
       {/* ── Body ── */}
       <div
-        className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-3
-          px-4 sm:gap-4 sm:px-8 lg:px-16"
+        className={`relative min-h-0 flex-1 flex-col items-center justify-center gap-3
+          px-4 sm:gap-4 sm:px-8 lg:px-16 ${desktopLyrics ? 'hidden' : 'flex'}`}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
 
         {/* LyricsPanel subscribes to position internally — keeps body from re-rendering at 60fps */}
-        {lyricsOpen && (
+        {lyricsOpen && !desktopLyrics && (
           <div className="absolute inset-0 z-10">
             <LyricsPanel
               seek={seek}
@@ -819,41 +934,13 @@ export function NowPlayingView() {
 
       {/* ── Transport ── */}
       <div
-        className="relative z-10 shrink-0 px-4 pt-1 sm:px-8 lg:px-16"
+        className={`relative z-10 shrink-0 px-4 pt-1 sm:px-8 lg:px-16 ${desktopLyrics ? 'hidden' : ''}`}
         style={{ paddingBottom: 'max(20px, env(safe-area-inset-bottom, 20px))' }}
       >
         <div className="mx-auto w-full max-w-[min(86vw,380px)] space-y-2 sm:space-y-3">
           {/* SeekBar subscribes to position internally */}
           <SeekBar seek={seek} songDuration={current.duration} />
-          <div className="flex items-center justify-between">
-            <button onClick={toggleShuffle} aria-label="Shuffle"
-              className={`grid h-11 w-11 place-items-center rounded-full transition-colors
-                ${shuffle ? 'text-brand-400' : 'text-white/55 hover:text-white'}`}>
-              <Shuffle size={18} />
-            </button>
-            <button onClick={prev} aria-label="Previous"
-              className="grid h-11 w-11 place-items-center rounded-full text-white
-                transition-transform hover:scale-110 active:scale-95">
-              <SkipBack size={26} className="fill-current" />
-            </button>
-            <button onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="grid h-14 w-14 place-items-center rounded-full bg-white text-ink-950
-                shadow-xl transition-transform hover:scale-105 active:scale-95">
-              {isPlaying
-                ? <Pause size={24} className="fill-ink-950" />
-                : <Play  size={24} className="fill-ink-950 translate-x-[1px]" />}
-            </button>
-            <button onClick={next} aria-label="Next"
-              className="grid h-11 w-11 place-items-center rounded-full text-white
-                transition-transform hover:scale-110 active:scale-95">
-              <SkipForward size={26} className="fill-current" />
-            </button>
-            <button onClick={cycleRepeat} aria-label="Repeat"
-              className={`grid h-11 w-11 place-items-center rounded-full transition-colors
-                ${repeat !== 'off' ? 'text-brand-400' : 'text-white/55 hover:text-white'}`}>
-              {repeat === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
-            </button>
-          </div>
+          {controlsRow}
           {!lyricsOpen && (
             <LyricsPreview lines={lyricsLines} status={lyricsStatus} onOpen={() => setLyricsOpen(true)} />
           )}

@@ -11,6 +11,8 @@ export type LyricsProps = {
   songTitle?: string;
   artist?:    string;
   imageUrl?:  string;
+  /** desktop = big text, active line mid-panel, no header (Apple Music on Mac) */
+  variant?:   'mobile' | 'desktop';
 };
 
 /** A gap this long (seconds) between lines shows the "• • •" interlude dots. */
@@ -70,7 +72,8 @@ type Row =
   | { kind: 'line'; idx: number; t: number; end: number; text: string }
   | { kind: 'gap'; idx: number; t: number; end: number };
 
-export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, songTitle, artist, imageUrl }: LyricsProps) {
+export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, songTitle, artist, imageUrl, variant = 'mobile' }: LyricsProps) {
+  const desktop = variant === 'desktop';
   const synced = status === 'synced';
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Array<HTMLElement | null>>([]);
@@ -115,9 +118,9 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
     const box = scrollRef.current;
     const el = rowRefs.current[activeIndex];
     if (!box || !el) return;
-    const top = el.offsetTop - box.clientHeight * 0.12;
+    const top = el.offsetTop - box.clientHeight * (desktop ? 0.34 : 0.12);
     box.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' });
-  }, [activeIndex]);
+  }, [activeIndex, desktop]);
 
   useEffect(() => {
     if (!synced || activeIndex < 0) return;
@@ -150,7 +153,7 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
   return (
     <div className="relative flex h-full w-full flex-col">
       {/* Compact song header */}
-      {(songTitle || imageUrl) && (
+      {!desktop && (songTitle || imageUrl) && (
         <div className="flex w-full shrink-0 items-center gap-3 px-5 pb-2 pt-1 sm:mx-auto sm:max-w-[47rem] sm:px-10">
           {imageUrl && <img src={imageUrl} alt="" className="h-12 w-12 rounded-md object-cover shadow-lg ring-1 ring-white/10" />}
           <div className="min-w-0">
@@ -170,13 +173,17 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
         ref={scrollRef}
         onWheel={onUserScroll}
         onTouchMove={onUserScroll}
-        className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 sm:px-10"
+        className={`no-scrollbar relative min-h-0 flex-1 overflow-y-auto overscroll-contain ${desktop ? "pr-6" : "px-5 sm:px-10"}`}
         style={{
-          WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 7%, #000 78%, transparent 100%)',
-          maskImage: 'linear-gradient(180deg, transparent 0%, #000 7%, #000 78%, transparent 100%)',
+          WebkitMaskImage: desktop
+            ? 'linear-gradient(180deg, transparent 0%, #000 22%, #000 80%, transparent 100%)'
+            : 'linear-gradient(180deg, transparent 0%, #000 7%, #000 78%, transparent 100%)',
+          maskImage: desktop
+            ? 'linear-gradient(180deg, transparent 0%, #000 22%, #000 80%, transparent 100%)'
+            : 'linear-gradient(180deg, transparent 0%, #000 7%, #000 78%, transparent 100%)',
         }}
       >
-        <div className="mx-auto max-w-2xl pb-[60vh] pt-[8vh]">
+        <div className={desktop ? "max-w-4xl pb-[55vh] pt-[30vh]" : "mx-auto max-w-2xl pb-[60vh] pt-[8vh]"}>
           {rows.map((row, i) => {
             const isActive = i === activeIndex;
             const isPast = synced && i < activeIndex;
@@ -195,8 +202,10 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
             // Apple Music look: current line crisp white, others soft grey and
             // increasingly blurred the further they are (sharp while browsing).
             const dist = activeIndex < 0 ? i + 1 : Math.abs(i - activeIndex);
-            const opacity = !synced ? 0.9 : isActive ? 1 : isPast ? 0.28 : Math.max(0.22, 0.5 - (dist - 1) * 0.06);
-            const blur = !synced || followPaused || isActive ? 0 : Math.min(3, dist <= 1 ? 0.4 : dist * 0.7);
+            const opacity = !synced ? 0.9 : isActive ? 1 : isPast ? (desktop ? 0.2 : 0.28) : Math.max(0.2, (desktop ? 0.42 : 0.5) - (dist - 1) * 0.06);
+            const blur = !synced || followPaused || isActive ? 0
+              : desktop ? Math.min(5, dist <= 1 ? 1.6 : 1.6 + (dist - 1) * 1.1)
+              : Math.min(3, dist <= 1 ? 0.4 : dist * 0.7);
             return (
               <button
                 key={i}
@@ -204,12 +213,12 @@ export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, so
                 type="button"
                 disabled={!synced}
                 onClick={() => { userScrollUntil.current = 0; setFollowPaused(false); onSeek(row.t); }}
-                className="block w-full origin-left rounded-xl py-2.5 text-left transition-[opacity,transform,filter] duration-700 ease-out sm:py-3"
+                className={`block w-full origin-left rounded-xl text-left transition-[opacity,transform,filter] duration-700 ease-out ${desktop ? 'py-5' : 'py-2.5 sm:py-3'}`}
                 style={{
                   fontFamily: FONT_FAMILY,
                   fontWeight: 800,
-                  fontSize: 'clamp(1.5rem, 2.2vw + 1rem, 2.25rem)',
-                  lineHeight: 1.22,
+                  fontSize: desktop ? 'clamp(2.2rem, 2.3vw + 1rem, 3.6rem)' : 'clamp(1.5rem, 2.2vw + 1rem, 2.25rem)',
+                  lineHeight: desktop ? 1.18 : 1.22,
                   letterSpacing: '-0.015em',
                   color: '#fff',
                   opacity,
