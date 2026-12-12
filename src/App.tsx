@@ -7,7 +7,7 @@ import { IconRail } from './components/IconRail';
 import { BottomNav } from './components/BottomNav';
 import { TopBar } from './components/TopBar';
 import { PlayerBar } from './components/PlayerBar';
-import { PWAInstallBanner } from './components/PWAInstallBanner';
+import { InstallPrompt } from './components/InstallPrompt';
 import { PWAInstallProvider } from './pwaInstall';
 import { NoticeModal } from './components/NoticeModal';
 import { SongMenuHost } from './components/SongMenu';
@@ -206,8 +206,6 @@ function Shell() {
       {/* Now Playing fullscreen */}
       <NowPlayingOverlay />
 
-      {/* PWA install banner (iOS guide + standalone card) */}
-      <PWAInstallBanner />
     </div>
   );
 }
@@ -290,6 +288,7 @@ export default function App() {
       <PWAInstallProvider>
         <Suspense fallback={<ViewFallback />}>
           <LoginView />
+          <InstallPrompt />
         </Suspense>
       </PWAInstallProvider>
     );
@@ -303,6 +302,7 @@ export default function App() {
           <RoomProvider>
             <LyricsPrefetcher />
             <Shell />
+            <InstallPrompt />
             <SongMenuHost />
           </RoomProvider>
           <NoticeModal
