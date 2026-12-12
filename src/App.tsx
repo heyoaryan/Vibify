@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState, useCallback, lazy, Suspense } from 'react';
 import { NavProvider, useNav } from './nav';
-import { PlayerProvider } from './player';
+import { PlayerProvider, usePlayer } from './player';
 import { useLyrics } from './useLyrics';
 import { IconRail } from './components/IconRail';
 import { BottomNav } from './components/BottomNav';
@@ -156,6 +156,8 @@ function Shell() {
   const scrollToTop = () =>
     mainRef.current?.scrollTo({ top: 0, behavior: 'instant' });
   const { view } = useNav();
+  const { current } = usePlayer();
+  const showPlayer = view.name !== 'room' && !!current;
 
   return (
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-ink-950 text-ink-50">
@@ -165,23 +167,33 @@ function Shell() {
           <IconRail />
         </aside>
 
-        {/* Main scrollable content */}
-        <main
-          ref={mainRef}
-          className="relative min-h-0 flex-1 overflow-y-auto
-            lg:rounded-t-3xl lg:border lg:border-ink-800/50 lg:bg-ink-900/40"
-        >
-          <div className="pointer-events-none sticky top-0 z-10 h-24 bg-gradient-to-b
-            from-ink-800/30 to-transparent sm:h-28 lg:h-32" />
-          <div className="relative -mt-24 sm:-mt-28 lg:-mt-32 flex flex-col min-h-0">
-            <TopBar />
-            <ViewRouter onNavigate={scrollToTop} />
-          </div>
-        </main>
-      </div>
+        {/* Content column: page + player. On desktop the player floats over the
+            bottom of this column only, so the sidebar never changes height. */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* Main scrollable content */}
+          <main
+            ref={mainRef}
+            className="relative min-h-0 flex-1 overflow-y-auto
+              lg:rounded-t-3xl lg:border lg:border-ink-800/50 lg:bg-ink-900/40"
+          >
+            <div className="pointer-events-none sticky top-0 z-10 h-24 bg-gradient-to-b
+              from-ink-800/30 to-transparent sm:h-28 lg:h-32" />
+            <div className="relative -mt-24 sm:-mt-28 lg:-mt-32 flex flex-col min-h-0">
+              <TopBar />
+              <ViewRouter onNavigate={scrollToTop} />
+              {/* room under the floating desktop player */}
+              {showPlayer && <div aria-hidden className="hidden h-28 shrink-0 lg:block" />}
+            </div>
+          </main>
 
-      {/* Player bar — hidden in room view */}
-      {view.name !== 'room' && <PlayerBar />}
+          {/* Player bar — hidden in room view */}
+          {showPlayer && (
+            <div className="relative z-30 lg:pointer-events-none lg:absolute lg:inset-x-0 lg:bottom-0">
+              <div className="lg:pointer-events-auto"><PlayerBar /></div>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Bottom nav — mobile/tablet only */}
       <BottomNav />

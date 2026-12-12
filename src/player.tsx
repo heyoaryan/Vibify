@@ -324,8 +324,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [volume, setVolumeState] = useState(0.8);
-  const [muted, setMuted] = useState(false);
+  // Volume & mute are remembered between visits
+  const [volume, setVolumeState] = useState(() => {
+    try {
+      const v = parseFloat(localStorage.getItem('vibify-volume') ?? '');
+      return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.8;
+    } catch { return 0.8; }
+  });
+  const [muted, setMuted] = useState(() => {
+    try { return localStorage.getItem('vibify-muted') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('vibify-volume', String(Math.round(volume * 100) / 100));
+      localStorage.setItem('vibify-muted', muted ? '1' : '0');
+    } catch { /* storage unavailable */ }
+  }, [volume, muted]);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [shuffle, setShuffle] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);

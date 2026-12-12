@@ -49,7 +49,8 @@ function SkeletonAlbum() {
 
 /** Unique songs, original-album versions preferred (own artwork, not compilation covers). */
 function dedupe(songs: Song[]): Song[] {
-  return uniqueArt(dedupeSongs(songs));
+  // Home shows the JioSaavn catalog only (no Jamendo indie filler)
+  return uniqueArt(dedupeSongs(songs.filter(s => s.provider !== 'jamendo')));
 }
 
 // ── Made For You moods ────────────────────────────────────────────────────────
