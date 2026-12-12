@@ -437,11 +437,15 @@ const LyricsPanel = memo(function LyricsPanel({
   lyricsLines,
   lyricsStatus,
   songTitle,
+  artist,
+  imageUrl,
 }: {
   seek: (s: number) => void;
   lyricsLines: import('../lyrics').LyricLine[];
   lyricsStatus: import('../lyricsApi').LyricsFetchStatus;
   songTitle: string;
+  artist?: string;
+  imageUrl?: string;
 }) {
   const { position } = usePlayback();
   return (
@@ -451,6 +455,8 @@ const LyricsPanel = memo(function LyricsPanel({
       status={lyricsStatus}
       onSeek={seek}
       songTitle={songTitle}
+      artist={artist}
+      imageUrl={imageUrl}
     />
   );
 });
@@ -726,6 +732,8 @@ export function NowPlayingView() {
               lyricsLines={lyricsLines}
               lyricsStatus={lyricsStatus}
               songTitle={current.title}
+              artist={current.artist}
+              imageUrl={current.imageUrl}
             />
           </div>
         )}

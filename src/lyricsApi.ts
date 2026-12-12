@@ -81,10 +81,14 @@ function plainToTimedLines(text: string, duration = 180): LyricLine[] {
 }
 
 // ─── lrclib.net ───────────────────────────────────────────────────────────────
+const norm = (x: string) => x.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
 async function fetchFromLrclib(
   title: string,
   artist: string,
   signal: AbortSignal,
+  allArtists: string = artist,
+  duration = 0,
 ): Promise<{ lines: LyricLine[]; synced: boolean } | null> {
   try {
     // Use /api/search which is fuzzy and much more forgiving than /api/get
@@ -107,12 +111,36 @@ async function fetchFromLrclib(
     const hits: LrclibHit[] = await searchRes.json();
     if (!hits?.length) return null;
 
-    // Pick the best match — prefer synced, non-instrumental
-    const best = hits.find(h => h.syncedLyrics && !h.instrumental)
-              ?? hits.find(h => h.plainLyrics  && !h.instrumental)
-              ?? hits[0];
+    // Score every hit instead of trusting the first one: the title must match,
+    // and matching artist + track length make it the right recording.
+    const wantTitle = norm(title);
+    const wantArtists = allArtists.split(',').map(a => norm(a)).filter(Boolean);
+    const scored = hits
+      .filter(h => !h.instrumental && (h.syncedLyrics || h.plainLyrics))
+      .map(h => {
+        const t = norm(cleanForSearch(h.trackName ?? ''));
+        let score = 0;
+        if (t === wantTitle) score += 4;
+        else if (t && (t.includes(wantTitle) || wantTitle.includes(t))) score += 2;
+        else {
+          const tw = new Set(t.split(' '));
+          const overlap = wantTitle.split(' ').filter(w => tw.has(w)).length / Math.max(1, wantTitle.split(' ').length);
+          if (overlap < 0.6) return { h, score: -99 };
+          score += 1;
+        }
+        const a = norm(h.artistName ?? '');
+        if (wantArtists.some(w => a.includes(w) || w.includes(a))) score += 3;
+        if (duration > 0 && h.duration) {
+          const d = Math.abs(h.duration - duration);
+          score += d <= 3 ? 3 : d <= 8 ? 1 : d > 25 ? -4 : 0;
+        }
+        if (h.syncedLyrics) score += 1;
+        return { h, score };
+      })
+      .sort((x, y) => y.score - x.score);
 
-    if (!best || best.instrumental) return null;
+    const best = scored[0]?.score >= 4 ? scored[0].h : null;
+    if (!best) return null;
 
     if (best.syncedLyrics) {
       const lines = parseLrc(best.syncedLyrics);
@@ -165,6 +193,7 @@ export async function fetchLyrics(
   songId: string,
   title:  string,
   artist: string,
+  duration = 0,
 ): Promise<LyricsResult> {
   const cacheKey = `${songId}|${title.toLowerCase().trim()}|${artist.toLowerCase().trim()}`;
 
@@ -189,7 +218,7 @@ export async function fetchLyrics(
 
   try {
     const [lrclibResult, ovhLines] = await Promise.all([
-      fetchFromLrclib(cleanTitle, cleanArtist, controller.signal),
+      fetchFromLrclib(cleanTitle, cleanArtist, controller.signal, artist, duration),
       fetchFromLyricsOvh(cleanTitle, cleanArtist, controller.signal),
     ]);
 

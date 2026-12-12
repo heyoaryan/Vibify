@@ -1,5 +1,5 @@
-import { memo, useMemo, useRef } from 'react';
-import { Mic2, Loader2, Music2 } from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, Loader2, Mic2 } from 'lucide-react';
 import type { LyricLine } from '../lyrics';
 import type { LyricsFetchStatus } from '../lyricsApi';
 
@@ -9,302 +9,261 @@ export type LyricsProps = {
   status:     LyricsFetchStatus;
   onSeek:     (t: number) => void;
   songTitle?: string;
+  artist?:    string;
+  imageUrl?:  string;
 };
 
-// ─── Keyframes — injected once into <head> ────────────────────────────────────
-const KEYFRAMES = `
-  @keyframes lyricIn {
-    0%   { opacity: 0; transform: translateY(20px) scale(0.96); }
-    100% { opacity: 1; transform: translateY(0)    scale(1);    }
-  }
-  @keyframes batchIn {
-    0%   { opacity: 0; transform: translateY(12px); }
-    100% { opacity: 1; transform: translateY(0);    }
-  }
-  @keyframes beamSweep {
-    0%   { 
-      -webkit-mask-position: -50% center; 
-      mask-position: -50% center; 
-    }
-    100% { 
-      -webkit-mask-position: 150% center; 
-      mask-position: 150% center; 
-    }
-  }
-  @keyframes tuneNote {
-    0%,100% { transform: translateY(0px);  opacity: 0.4; }
-    50%     { transform: translateY(-5px); opacity: 0.9; }
-  }
-`;
-let _injected = false;
-function injectStyles() {
-  if (_injected || typeof document === 'undefined') return;
-  const s = document.createElement('style');
-  s.textContent = KEYFRAMES;
-  document.head.appendChild(s);
-  _injected = true;
-}
+/** A gap this long (seconds) between lines shows the "• • •" interlude dots. */
+const INTERLUDE_MIN_GAP = 6;
+/** Pause auto-scroll this long after the user scrolls by hand. */
+const USER_SCROLL_PAUSE_MS = 4000;
 
-// ─── ActiveLine: CSS mask-sweep glow ─────────────────────────────────────────
-// Text-bounded beam that stays strictly within text boundaries
-// memo'd: only re-renders when animKey or lineDurationMs changes (i.e. new lyric line)
-const ActiveLine = memo(function ActiveLine({
-  text, animKey, lineDurationMs,
-}: {
-  text: string; animKey: number; lineDurationMs: number;
-}) {
-  const sweepMs = Math.max(800, lineDurationMs * 0.8);
+const FONT_FAMILY = '"Sora", "Plus Jakarta Sans", system-ui, sans-serif';
 
+// ─── Karaoke line: words fill in white as the line is sung ───────────────────
+// Word timing isn't in LRC files, so each word gets a share of the line's time
+// proportional to its length. Good enough to feel "live" without being jumpy.
+const ActiveWords = memo(function ActiveWords({ text, progress }: { text: string; progress: number }) {
+  const words = useMemo(() => text.split(/(\s+)/), [text]);
+  const total = useMemo(() => words.reduce((n, w) => n + (w.trim() ? w.length : 0), 0) || 1, [words]);
+
+  let acc = 0;
   return (
-    <div
-      key={animKey}
-      style={{
-        position:   'relative',
-        display:    'inline-block',
-        animation:  'lyricIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) both',
-        whiteSpace: 'normal',
-        wordWrap:   'break-word',
-        overflowWrap: 'break-word',
-        lineHeight: 1.45,
-        width: '100%',
-      }}
-    >
-      {/* Layer 1: base text — dim white */}
-      <div style={{ 
-        color: 'rgba(255,255,255,0.45)', 
-        userSelect: 'none',
-        whiteSpace: 'normal',
-        wordWrap: 'break-word',
-        overflowWrap: 'break-word',
-      }}>
-        {text}
-      </div>
+    <>
+      {words.map((w, i) => {
+        if (!w.trim()) return <span key={i}>{w}</span>;
+        const start = acc / total;
+        acc += w.length;
+        const end = acc / total;
+        const fill = progress <= start ? 0 : progress >= end ? 1 : (progress - start) / (end - start);
+        return (
+          <span
+            key={i}
+            style={{
+              backgroundImage: `linear-gradient(90deg, #fff ${fill * 100}%, rgba(255,255,255,0.42) ${fill * 100}%)`,
+              WebkitBackgroundClip: 'text',
+              backgroundClip: 'text',
+              color: 'transparent',
+              textShadow: fill > 0 ? '0 0 22px rgba(255,255,255,0.25)' : 'none',
+            }}
+          >
+            {w}
+          </span>
+        );
+      })}
+    </>
+  );
+});
 
-      {/* Layer 2: bright beam — stacked on top, contained within text */}
-      <div
-        aria-hidden
-        style={{
-          position:   'absolute',
-          top:        0,
-          left:       0,
-          right:      0,
-          color:      '#ffffff',
-          textShadow: '0 0 28px rgba(255,255,255,1), 0 0 56px rgba(255,255,255,0.5)',
-          whiteSpace: 'normal',
-          wordWrap:   'break-word',
-          overflowWrap: 'break-word',
-          WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, #000 20%, #000 80%, transparent 100%)',
-          maskImage:       'linear-gradient(90deg, transparent 0%, #000 20%, #000 80%, transparent 100%)',
-          WebkitMaskSize:   '50% 100%',
-          maskSize:         '50% 100%',
-          WebkitMaskRepeat: 'no-repeat',
-          maskRepeat:       'no-repeat',
-          WebkitMaskPosition: '-50% center',
-          maskPosition:      '-50% center',
-          animation:        `beamSweep ${sweepMs}ms 100ms cubic-bezier(0.33, 1, 0.68, 1) both`,
-          pointerEvents:    'none',
-          overflow:         'hidden',
-        }}
-      >
-        {text}
-      </div>
+// ─── Interlude dots (instrumental breaks) ────────────────────────────────────
+const Interlude = memo(function Interlude({ progress, active }: { progress: number; active: boolean }) {
+  return (
+    <div className="flex h-10 items-center gap-2.5 sm:h-12" aria-label="Instrumental">
+      {[0, 1, 2].map(i => {
+        const f = active ? Math.min(1, Math.max(0, progress * 3 - i)) : 0;
+        return (
+          <span
+            key={i}
+            className="h-3 w-3 rounded-full transition-transform duration-300 sm:h-3.5 sm:w-3.5"
+            style={{
+              background: `rgba(255,255,255,${0.25 + f * 0.75})`,
+              transform: active ? `scale(${0.85 + f * 0.35})` : 'scale(0.85)',
+            }}
+          />
+        );
+      })}
     </div>
   );
 });
 
-// ─── Tune symbol row ──────────────────────────────────────────────────────────
-const TuneRow = memo(function TuneRow({ isActive }: { isActive: boolean }) {
-  return (
-    <div className="flex h-10 items-center justify-center gap-2">
-      {isActive
-        ? [0,1,2].map(j => (
-            <Music2 key={j} size={15} className="text-white/65"
-              style={{ animation: `tuneNote 1s ${j*0.22}s ease-in-out infinite` }} />
-          ))
-        : <Music2 size={13} className="text-white/28" />
+// ─── States ───────────────────────────────────────────────────────────────────
+const LoadingState = () => (
+  <div className="flex h-full flex-col justify-center gap-4 px-6 sm:px-10">
+    <Loader2 size={22} className="mb-2 animate-spin text-white/40" />
+    {[72, 88, 54, 80, 62].map((w, i) => (
+      <div key={i} className="h-6 animate-pulse rounded-lg bg-white/[0.08] sm:h-8"
+        style={{ width: `${w}%`, animationDelay: `${i * 0.08}s` }} />
+    ))}
+  </div>
+);
+
+const NoLyrics = ({ songTitle }: { songTitle?: string }) => (
+  <div className="flex h-full flex-col items-center justify-center gap-4 px-10 text-center">
+    <div className="grid h-16 w-16 place-items-center rounded-full bg-white/[0.08]">
+      <Mic2 size={24} className="text-white/50" />
+    </div>
+    <div className="space-y-1">
+      <p className="font-display text-lg font-bold text-white/80">No lyrics for this one</p>
+      <p className="text-sm text-white/45">{songTitle ? `"${songTitle}" — just enjoy the music` : 'Just enjoy the music'}</p>
+    </div>
+  </div>
+);
+
+// ─── Main ─────────────────────────────────────────────────────────────────────
+
+type Row =
+  | { kind: 'line'; idx: number; t: number; end: number; text: string }
+  | { kind: 'gap'; idx: number; t: number; end: number };
+
+export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, songTitle, artist, imageUrl }: LyricsProps) {
+  const synced = status === 'synced';
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef<Array<HTMLElement | null>>([]);
+  const userScrollUntil = useRef(0);
+  const [followPaused, setFollowPaused] = useState(false);
+
+  // Build display rows: lyric lines + interlude rows for long instrumental gaps
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = [];
+    const text = lines.filter(l => synced || l.text.trim());
+    if (synced && text.length && text[0].t > INTERLUDE_MIN_GAP) {
+      out.push({ kind: 'gap', idx: 0, t: 0, end: text[0].t });
+    }
+    text.forEach((l, i) => {
+      const next = text[i + 1];
+      const end = next ? next.t : l.t + 5;
+      if (!l.text.trim()) {
+        if (synced) out.push({ kind: 'gap', idx: out.length, t: l.t, end });
+        return;
       }
-    </div>
-  );
-});
+      out.push({ kind: 'line', idx: out.length, t: l.t, end, text: l.text.trim() });
+      // Long silence after this line → show dots once the line has had ~4s
+      if (synced && next && next.t - l.t > INTERLUDE_MIN_GAP + 4 && next.text.trim()) {
+        out.push({ kind: 'gap', idx: out.length + 1, t: l.t + 4, end: next.t });
+      }
+    });
+    return out.map((r, i) => ({ ...r, idx: i }));
+  }, [lines, synced]);
 
-// ─── Loading ──────────────────────────────────────────────────────────────────
-const LoadingSkeleton = memo(function LoadingSkeleton() {
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-5 px-8">
-      <Loader2 size={22} className="text-white/25 animate-spin" />
-      <div className="w-full max-w-[200px] space-y-3">
-        {[58,80,46,68,52].map((w,i) => (
-          <div key={i} className="mx-auto h-3 rounded-full bg-white/[0.08] animate-pulse"
-            style={{ width:`${w}%`, animationDelay:`${i*0.07}s` }} />
-        ))}
-      </div>
-    </div>
-  );
-});
-
-// ─── No lyrics ────────────────────────────────────────────────────────────────
-const NoLyrics = memo(function NoLyrics({ songTitle }: { songTitle?: string }) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 px-10 text-center">
-      <div className="grid h-14 w-14 place-items-center rounded-full bg-white/[0.06]">
-        <Mic2 size={22} className="text-white/25" />
-      </div>
-      <div className="space-y-1">
-        <p className="font-semibold text-white/35">No lyrics available</p>
-        {songTitle && <p className="text-sm text-white/20">"{songTitle}"</p>}
-      </div>
-    </div>
-  );
-});
-
-// ─── Responsive font sizes ────────────────────────────────────────────────────
-const FONT = {
-  active: 'clamp(1.4rem, 4vw + 0.2rem, 2.2rem)',   // mobile: ~1.4rem, desktop: ~2.2rem
-  near:   'clamp(1rem, 2.5vw + 0.1rem, 1.4rem)',   // mobile: ~1rem, desktop: ~1.4rem
-  far:    'clamp(0.9rem, 2vw, 1.2rem)',            // mobile: ~0.9rem, desktop: ~1.2rem
-};
-// When the active line crosses a batch boundary the whole group swaps out
-// with a smooth slide-up animation — like Apple Music.
-const WINDOW_SIZE   = 4;   // lines visible at once
-const LINES_BEFORE  = 1;   // how many past lines to show above active
-
-export const Lyrics = memo(function Lyrics({ lines, position, status, onSeek, songTitle }: LyricsProps) {
-  injectStyles();
-
-  const prevBatchRef  = useRef(-1);
-  const animKeyRef    = useRef(0);
-  const prevActiveRef = useRef(-1);
-  const lineAnimRef   = useRef(0);
-
-  // ── which line is active ──────────────────────────────────────────────────
   const activeIndex = useMemo(() => {
-    if (!lines.length) return -1;
+    if (!synced) return -1;
     let idx = -1;
-    for (let i = 0; i < lines.length; i++) {
-      if (position >= lines[i].t) idx = i;
+    for (let i = 0; i < rows.length; i++) {
+      if (position + 0.15 >= rows[i].t) idx = i;
       else break;
     }
     return idx;
-  }, [lines, position]);
+  }, [rows, position, synced]);
 
-  const hasStarted = lines.length > 0 && position >= lines[0].t;
-
-  // ── line animation key (changes on each new active line) ─────────────────
-  if (prevActiveRef.current !== activeIndex) {
-    lineAnimRef.current++;
-    prevActiveRef.current = activeIndex;
-  }
-  const lineAnimKey = lineAnimRef.current;
-
-  // ── duration of current line (ms) ────────────────────────────────────────
-  const lineDurationMs = useMemo(() => {
-    if (activeIndex < 0) return 3000;
-    const next = lines[activeIndex + 1];
-    return next ? Math.max(800, (next.t - lines[activeIndex].t) * 1000) : 3000;
-  }, [lines, activeIndex]);
-
-  // ── batch: group of WINDOW_SIZE lines to display ─────────────────────────
-  // Batch start = floor so the active line is always at LINES_BEFORE offset
-  const batchStart = useMemo(() => {
-    if (activeIndex < 0) return 0;
-    return Math.max(0, activeIndex - LINES_BEFORE);
+  // Keep the active line about a third of the way down the panel
+  const scrollToActive = useCallback((smooth = true) => {
+    const box = scrollRef.current;
+    const el = rowRefs.current[activeIndex];
+    if (!box || !el) return;
+    const top = el.offsetTop - box.clientHeight * 0.32;
+    box.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' });
   }, [activeIndex]);
 
-  // Batch key — changes only when we cross to a new batch group
-  // We want the batch to "flip" every WINDOW_SIZE lines, not every line
-  const batchGroup = Math.floor(batchStart / WINDOW_SIZE);
-  if (prevBatchRef.current !== batchGroup) {
-    animKeyRef.current++;
-    prevBatchRef.current = batchGroup;
-  }
-  const batchAnimKey = animKeyRef.current;
+  useEffect(() => {
+    if (!synced || activeIndex < 0) return;
+    if (Date.now() < userScrollUntil.current) return;
+    scrollToActive(true);
+  }, [activeIndex, synced, scrollToActive]);
 
-  // Visible window
-  const windowLines = useMemo(() => {
-    return lines.slice(batchStart, batchStart + WINDOW_SIZE);
-  }, [lines, batchStart]);
+  // Jump straight to the right place when the panel opens / song changes
+  useEffect(() => {
+    if (synced) requestAnimationFrame(() => scrollToActive(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows]);
 
-  // ── early returns ─────────────────────────────────────────────────────────
-  if (status === 'loading' || status === 'idle') return <LoadingSkeleton />;
-  if (status === 'none' || !lines.length)        return <NoLyrics songTitle={songTitle} />;
+  const onUserScroll = () => {
+    userScrollUntil.current = Date.now() + USER_SCROLL_PAUSE_MS;
+    if (synced && !followPaused) setFollowPaused(true);
+  };
 
-  // ── pre-lyrics: song has started but first lyric hasn't arrived yet ───────
-  // Show animated tune notes centred so screen isn't empty
-  const preIntro = !hasStarted && lines.length > 0;
+  useEffect(() => {
+    if (!followPaused) return;
+    const t = setInterval(() => {
+      if (Date.now() >= userScrollUntil.current) { setFollowPaused(false); scrollToActive(true); }
+    }, 500);
+    return () => clearInterval(t);
+  }, [followPaused, scrollToActive]);
+
+  if (status === 'loading' || status === 'idle') return <LoadingState />;
+  if (status === 'none' || !rows.length) return <NoLyrics songTitle={songTitle} />;
 
   return (
-    <div className="flex h-full w-full flex-col items-center justify-center px-4 sm:px-8 md:px-12">
-
-      {/* Pre-intro tune — visible while song plays before first lyric */}
-      {preIntro && (
-        <div className="flex items-center justify-center gap-3 mb-4">
-          {[0,1,2].map(j => (
-            <Music2 key={j} size={20} className="text-white/50"
-              style={{ animation: `tuneNote 1.1s ${j*0.25}s ease-in-out infinite` }} />
-          ))}
+    <div className="relative flex h-full w-full flex-col">
+      {/* Compact song header */}
+      {(songTitle || imageUrl) && (
+        <div className="flex shrink-0 items-center gap-3 px-5 pb-2 pt-1 sm:px-10">
+          {imageUrl && <img src={imageUrl} alt="" className="h-11 w-11 rounded-lg object-cover shadow-lg" />}
+          <div className="min-w-0">
+            <p className="truncate font-display text-[15px] font-bold text-white">{songTitle}</p>
+            {artist && <p className="truncate text-xs font-medium text-white/60">{artist}</p>}
+          </div>
+          {!synced && (
+            <span className="ml-auto shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/60">
+              Not synced
+            </span>
+          )}
         </div>
       )}
 
-      {/* Batch window — key forces remount + re-animation on batch change */}
+      {/* Scrolling lyrics */}
       <div
-        key={batchAnimKey}
-        className="w-full max-w-2xl text-center"
-        style={{ animation: 'batchIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) both' }}
+        ref={scrollRef}
+        onWheel={onUserScroll}
+        onTouchMove={onUserScroll}
+        className="no-scrollbar relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 sm:px-10"
+        style={{
+          WebkitMaskImage: 'linear-gradient(180deg, transparent 0%, #000 9%, #000 82%, transparent 100%)',
+          maskImage: 'linear-gradient(180deg, transparent 0%, #000 9%, #000 82%, transparent 100%)',
+        }}
       >
-        <div className="space-y-2 md:space-y-3">
-          {windowLines.map((line, wi) => {
-            const globalIdx  = batchStart + wi;
-            const isActive   = globalIdx === activeIndex;
-            const isPast     = globalIdx  < activeIndex;
-            const isFuture   = globalIdx  > activeIndex;
-            const showActive = isActive && hasStarted;
-            const dist       = Math.abs(globalIdx - activeIndex);
+        <div className="mx-auto max-w-3xl pb-[45vh] pt-[18vh]">
+          {rows.map((row, i) => {
+            const isActive = i === activeIndex;
+            const isPast = synced && i < activeIndex;
+            const progress = isActive ? Math.min(1, Math.max(0, (position - row.t) / Math.max(0.5, row.end - row.t))) : 0;
 
-            const opacity = showActive ? 1
-              : dist === 0 ? 0.32
-              : dist === 1 ? (isPast ? 0.48 : 0.26)
-              : 0.18;
-
-            const fontSize = showActive
-              ? FONT.active
-              : dist === 1 ? FONT.near : FONT.far;
-
-            // instrumental / empty line
-            if (!line.text) {
+            if (row.kind === 'gap') {
+              // Hide interlude rows unless they are current (keeps the list tidy)
+              if (!isActive) return <div key={i} ref={el => { rowRefs.current[i] = el; }} />;
               return (
-                <div key={globalIdx}>
-                  <TuneRow isActive={showActive} />
+                <div key={i} ref={el => { rowRefs.current[i] = el; }} className="py-2 sm:py-3">
+                  <Interlude progress={progress} active />
                 </div>
               );
             }
 
+            const opacity = !synced ? 0.85 : isActive ? 1 : isPast ? 0.32 : 0.5;
             return (
               <button
-                key={globalIdx}
+                key={i}
+                ref={el => { rowRefs.current[i] = el; }}
                 type="button"
-                onClick={() => onSeek(line.t)}
-                className="w-full rounded-xl px-3 py-2 text-center transition-all duration-500 hover:bg-white/5"
+                disabled={!synced}
+                onClick={() => { userScrollUntil.current = 0; setFollowPaused(false); onSeek(row.t); }}
+                className="block w-full origin-left rounded-xl py-2 text-left transition-[opacity,transform] duration-500 ease-out enabled:hover:opacity-90 sm:py-3"
                 style={{
-                  fontFamily:    '"Sora", "Plus Jakarta Sans", system-ui, sans-serif',
-                  fontWeight:    showActive ? 800 : isPast ? 600 : 500,
-                  fontSize,
-                  lineHeight:    showActive ? 1.45 : 1.4,
+                  fontFamily: FONT_FAMILY,
+                  fontWeight: 800,
+                  fontSize: synced ? 'clamp(1.55rem, 3.4vw + 0.5rem, 2.6rem)' : 'clamp(1.15rem, 2vw + 0.6rem, 1.7rem)',
+                  lineHeight: 1.25,
+                  letterSpacing: '-0.02em',
+                  color: '#fff',
                   opacity,
-                  letterSpacing: showActive ? '-0.015em' : '0',
-                  filter:        isFuture && hasStarted ? 'blur(1px)' : 'none',
-                  transform:     showActive ? 'scale(1.02)' : 'scale(1)',
-                  transition:    'all 0.5s cubic-bezier(0.4, 0, 0.2, 1)',
+                  transform: isActive ? 'scale(1)' : 'scale(0.97)',
                 }}
               >
-                {showActive
-                  ? <ActiveLine text={line.text} animKey={lineAnimKey} lineDurationMs={lineDurationMs} />
-                  : line.text
-                }
+                {isActive ? <ActiveWords text={row.text} progress={progress} /> : row.text}
               </button>
             );
           })}
+          {synced && <p className="mt-10 text-xs font-medium text-white/35">Lyrics provided by LRCLIB</p>}
         </div>
       </div>
+
+      {/* Back to the current line after manual scrolling */}
+      {followPaused && activeIndex >= 0 && (
+        <button
+          onClick={() => { userScrollUntil.current = 0; setFollowPaused(false); scrollToActive(true); }}
+          className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-ink-950 shadow-xl animate-fade-in"
+        >
+          <ArrowDown size={14} /> Back to current line
+        </button>
+      )}
     </div>
   );
 });

@@ -40,7 +40,7 @@ export function useLyrics(): LyricsState {
     fetchedIdRef.current = current.id;
     setState({ lines: [], status: 'loading' });
 
-    fetchLyrics(current.id, current.title, current.artist)
+    fetchLyrics(current.id, current.title, current.artist, current.duration)
       .then(result => {
         // Guard: song may have changed while we were awaiting
         if (fetchedIdRef.current !== current.id) return;
