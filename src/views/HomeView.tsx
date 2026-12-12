@@ -1,4 +1,4 @@
-import { Clock, Flame, Play, Sparkles, Wand2 } from 'lucide-react';
+import { Clock, Flame, Loader2, Pause, Play, Sparkles, Wand2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRecentlyPlayed } from '../history';
 import { useCurrentUser } from '../auth';
@@ -7,7 +7,7 @@ import { usePlayer } from '../player';
 import type { Song } from '../types';
 import { Artwork } from '../components/Artwork';
 import { SongRowCard } from '../components/Cards';
-import { getTrendingSongs, getNewReleases, getArtistSongs, searchSongs, getSongDetails, getHomeFeed, dedupeSongs, originalsFirst, resolveOriginals, type Collection } from '../saavn';
+import { getTrendingSongs, getNewReleases, getArtistSongs, searchSongs, getSongDetails, getHomeFeed, dedupeSongs, uniqueArt, resolveOriginals, type Collection } from '../saavn';
 import { CollectionShelf } from '../components/CollectionCard';
 
 const YEAR = new Date().getFullYear();
@@ -48,17 +48,17 @@ function SkeletonAlbum() {
 
 /** Unique songs, original-album versions preferred (own artwork, not compilation covers). */
 function dedupe(songs: Song[]): Song[] {
-  return originalsFirst(dedupeSongs(songs));
+  return uniqueArt(dedupeSongs(songs));
 }
 
 // ── Made For You moods ────────────────────────────────────────────────────────
 const MOODS = [
-  { label: 'Chill Vibes',    query: 'chill lofi hindi', hue: 200, hue2: 240, icon: '🌙' },
-  { label: 'Heartbreak',     query: 'sad breakup hindi songs', hue: 0, hue2: 330, icon: '💔' },
-  { label: 'Party Mode',     query: 'party songs bollywood', hue: 55, hue2: 20, icon: '🎉' },
-  { label: 'Road Trip',      query: 'road trip songs hindi', hue: 160, hue2: 200, icon: '🚗' },
-  { label: 'Late Night',     query: 'late night hindi songs', hue: 250, hue2: 280, icon: '🌃' },
-  { label: 'Morning Fresh',  query: 'happy morning songs hindi', hue: 45, hue2: 80, icon: '☀️' },
+  { label: 'Chill Vibes',   sub: 'Lo-fi & mellow',        query: 'chill lofi hindi',          hue: 205, hue2: 245, icon: '🌙' },
+  { label: 'Heartbreak',    sub: 'Sad & soulful',         query: 'sad breakup hindi songs',   hue: 350, hue2: 320, icon: '💔' },
+  { label: 'Party Mode',    sub: 'Bollywood bangers',     query: 'party songs bollywood',     hue: 30,  hue2: 10,  icon: '🎉' },
+  { label: 'Road Trip',     sub: 'Songs for the highway', query: 'road trip songs hindi',     hue: 165, hue2: 195, icon: '🚗' },
+  { label: 'Late Night',    sub: 'After-hours feels',     query: 'late night hindi songs',    hue: 260, hue2: 285, icon: '🌃' },
+  { label: 'Morning Fresh', sub: 'Bright & upbeat',       query: 'happy morning songs hindi', hue: 45,  hue2: 85,  icon: '☀️' },
 ];
 
 // ── Module-level cache so navigating away and back is instant ────────────────
@@ -116,8 +116,7 @@ export const HomeView = memo(function HomeView() {
       ]).then(results => dedupe(results.flat())),
 
       delay(250).then(() => Promise.all([
-        getNewReleases(10),
-        searchSongs(`new english songs ${YEAR}`, 10),
+        getNewReleases(16),
       ]).then(results => dedupe(results.flat()))),
 
       delay(500).then(() => getArtistSongs('arijit singh', 8)),
@@ -173,10 +172,11 @@ export const HomeView = memo(function HomeView() {
         if (_homeCache) _homeCache = { ..._homeCache, quickPicks: p };
       }).catch(() => {});
       setTimeout(() => {
-        Promise.all([resolveOriginals(trendingF, 6), resolveOriginals(releasesF, 4)])
-          .then(([t, r]) => {
-            setTrending(t); setReleases(r);
-            if (_homeCache) _homeCache = { ..._homeCache, trending: t, releases: r };
+        Promise.all([resolveOriginals(trendingF, 6), resolveOriginals(releasesF, 6), resolveOriginals(mfy, 8)])
+          .then(([t, r, m]) => {
+            const mix = uniqueArt(m);
+            setTrending(t); setReleases(uniqueArt(r)); setMadeForYou(mix);
+            if (_homeCache) _homeCache = { ..._homeCache, trending: t, releases: uniqueArt(r), madeForYou: mix };
           }).catch(() => {});
       }, 2500);
     }).catch((err) => {
@@ -223,8 +223,11 @@ export const HomeView = memo(function HomeView() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current?.id, togglePlay, playSongs]);
 
+  const [moodLoading, setMoodLoading] = useState<string | null>(null);
   const playMood = useCallback(async (mood: typeof MOODS[0]) => {
-    const list = await searchSongs(mood.query, 20);
+    setMoodLoading(mood.label);
+    const list = uniqueArt(dedupeSongs(await searchSongs(mood.query, 25)));
+    setMoodLoading(null);
     if (list.length) playSongs(list, list[0].id);
   }, [playSongs]);
 
@@ -393,40 +396,31 @@ export const HomeView = memo(function HomeView() {
         </>
       )}
 
-      {/* ── New releases — each card shows that song's own image ── */}
+      {/* ── New releases ── */}
       <section>
-        <h2 className="mb-3 font-display text-lg font-bold text-ink-50 sm:mb-4 sm:text-xl">New releases</h2>
+        <div className="mb-3 flex items-center gap-2 sm:mb-4">
+          <h2 className="font-display text-lg font-bold text-ink-50 sm:text-xl">New releases</h2>
+          <span className="rounded-full bg-brand-400/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-brand-300">Fresh</span>
+        </div>
         <div className="no-scrollbar snap-rail flex gap-3 overflow-x-auto pb-2 sm:gap-4">
           {loading
             ? Array.from({ length: 6 }).map((_, i) => <SkeletonAlbum key={i} />)
             : releases.map(s => {
                 const isCurrent = current?.id === s.id;
+                const isThisPlaying = isCurrent && isPlaying;
                 return (
-                  <button
-                    key={s.id}
-                    onClick={() => play(s, releases)}
-                    className="snap-card group relative flex w-36 shrink-0 flex-col gap-3 rounded-2xl
-                      border border-white/5 bg-white/[0.03] p-3 text-left backdrop-blur-xl
-                      transition-all duration-300 hover:bg-white/[0.06] sm:w-40 lg:w-44"
-                  >
-                    <div className="relative">
-                      {/* Song's own image — imageUrl is unique per song from JioSaavn */}
-                      <Artwork
-                        title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl}
-                        className="w-full aspect-square shadow-lg" rounded="rounded-xl" hiRes
-                      />
-                      <span className="absolute bottom-2 right-2 grid h-8 w-8 translate-y-2 place-items-center
-                        rounded-full bg-brand-400 text-ink-950 opacity-0 shadow-glow transition-all duration-300
-                        group-hover:translate-y-0 group-hover:opacity-100 sm:h-9 sm:w-9">
-                        <Play size={13} className="fill-ink-950 translate-x-[1px]" />
+                  <button key={s.id} onClick={() => play(s, releases)}
+                    className="snap-card group w-36 shrink-0 text-left sm:w-40 lg:w-44">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-2xl shadow-card">
+                      <Artwork title={s.title} hue={s.hue} hue2={s.hue2} imageUrl={s.imageUrl}
+                        className="h-full w-full transition-transform duration-300 group-hover:scale-105" rounded="rounded-2xl" hiRes />
+                      <span className={`absolute bottom-2 right-2 grid h-10 w-10 place-items-center rounded-full bg-brand-400 text-ink-950 shadow-glow transition-all duration-300
+                        ${isThisPlaying ? 'opacity-100' : 'translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100'}`}>
+                        {isThisPlaying ? <Pause size={15} className="fill-ink-950" /> : <Play size={15} className="translate-x-[1px] fill-ink-950" />}
                       </span>
                     </div>
-                    <div className="min-w-0">
-                      <p className={`line-clamp-2 text-xs font-semibold leading-snug sm:text-sm ${isCurrent ? 'text-brand-400' : 'text-ink-50'}`}>
-                        {s.title}
-                      </p>
-                      <p className="truncate text-[10px] text-ink-300 sm:text-xs mt-0.5">{s.artist}</p>
-                    </div>
+                    <p className={`mt-2.5 truncate text-sm font-semibold ${isCurrent ? 'text-brand-400' : 'text-ink-50'}`}>{s.title}</p>
+                    <p className="mt-0.5 truncate text-xs text-ink-400">{s.artist}</p>
                   </button>
                 );
               })}
@@ -439,31 +433,38 @@ export const HomeView = memo(function HomeView() {
           <Sparkles size={16} className="text-ink-400" />
           <h2 className="font-display text-lg font-bold text-ink-50 sm:text-xl">Made for you</h2>
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6">
-          {MOODS.map(mood => (
-            <button
-              key={mood.label}
-              onClick={() => playMood(mood)}
-              className="group relative h-20 overflow-hidden rounded-2xl p-4 text-left
-                transition-transform hover:scale-[1.02] active:scale-[0.98] sm:h-24"
-              style={{ background: `linear-gradient(135deg, hsl(${mood.hue} 55% 28%), hsl(${mood.hue2} 50% 18%))` }}
-            >
-              {/* subtle grain */}
-              <div className="pointer-events-none absolute inset-0 opacity-10 mix-blend-overlay"
-                style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, #fff 1px, transparent 0)', backgroundSize: '3px 3px' }} />
-              <span className="relative text-lg sm:text-xl">{mood.icon}</span>
-              <p className="relative mt-1 line-clamp-2 text-xs font-bold leading-snug text-white drop-shadow sm:text-sm">
-                {mood.label}
-              </p>
-              <Play size={14} className="absolute bottom-3 right-3 fill-white text-white opacity-0 transition-opacity group-hover:opacity-100" />
-            </button>
-          ))}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-6">
+          {MOODS.map(mood => {
+            const busy = moodLoading === mood.label;
+            return (
+              <button
+                key={mood.label}
+                onClick={() => playMood(mood)}
+                disabled={busy}
+                className="group relative flex h-32 flex-col overflow-hidden rounded-2xl p-3.5 text-left shadow-card transition-transform duration-200 hover:scale-[1.02] active:scale-[0.98] sm:h-36 sm:p-4"
+                style={{ background: `linear-gradient(140deg, hsl(${mood.hue} 62% 38%), hsl(${mood.hue2} 58% 17%))` }}
+              >
+                <span aria-hidden className="pointer-events-none absolute -bottom-3 -right-1 rotate-12 select-none text-[3.6rem] leading-none transition-transform duration-300 group-hover:rotate-0 group-hover:scale-110 sm:text-7xl">
+                  {mood.icon}
+                </span>
+                <span className="relative block font-display text-[15px] font-bold leading-tight text-white sm:text-lg">{mood.label}</span>
+                <span className="relative mt-0.5 block text-[11px] font-medium text-white/75 sm:text-xs">{mood.sub}</span>
+                <span className="relative mt-auto grid h-8 w-8 place-items-center rounded-full bg-white/95 text-ink-950 shadow-lg sm:h-9 sm:w-9">
+                  {busy ? <Loader2 size={15} className="animate-spin" /> : <Play size={14} className="translate-x-[1px] fill-ink-950" />}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
       {/* ── Made for you songs rail ── */}
       {!loading && madeForYou.length > 0 && (
         <section>
+          <div className="mb-3 flex items-baseline justify-between sm:mb-4">
+            <h2 className="font-display text-lg font-bold text-ink-50 sm:text-xl">Your daily mix</h2>
+            <button onClick={() => playSongs(madeForYou, madeForYou[0].id)} className="text-xs font-semibold text-brand-300 hover:text-brand-200">Play all</button>
+          </div>
           <div className="no-scrollbar snap-rail flex gap-3 overflow-x-auto pb-2 sm:gap-4">
             {madeForYou.map(s => (
               <div key={s.id} className="snap-card w-32 shrink-0 sm:w-36 lg:w-40">

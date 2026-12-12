@@ -267,48 +267,66 @@ export function searchSongs(query: string, limit = 20, signal?: AbortSignal): Pr
   // Dedup key includes limit so different page sizes get separate requests
   const key = `search:${query.trim().toLowerCase()}:${limit}`;
   return withDedup(key, async () => {
-    const [saavn, jamendo] = await Promise.all([
-      searchSaavnSongs(query, limit, signal),
-      searchJamendo(query, limit),
-    ]);
+    const saavn = await searchSaavnSongs(query, limit, signal);
+    // Jamendo (free indie catalog) only fills in when JioSaavn has almost nothing
+    if (saavn.length >= 5) return dedupSongs(saavn);
+    const jamendo = await searchJamendo(query, limit).catch(() => [] as Song[]);
     return dedupSongs([...saavn, ...jamendo]);
   });
 }
 
-/** Trending songs — deduplicated across concurrent callers */
+/** Trending songs — JioSaavn's live chart */
 export function getTrendingSongs(limit = 20): Promise<Song[]> {
   const key = `trending:${limit}`;
   return withDedup(key, async () => {
-    const [saavn, jamendo] = await Promise.all([
-      getTrending('hindi').then(list => (list.length ? list.slice(0, limit) : searchSaavnSongs(`trending hindi songs ${YEAR}`, limit))),
-      getTrendingJamendo(limit),
-    ]);
-    return dedupSongs([...saavn, ...jamendo]);
+    const chart = await getTrending('hindi');
+    const list = chart.length ? chart.slice(0, limit) : await searchSaavnSongs(`trending hindi songs ${YEAR}`, limit);
+    if (list.length) return dedupSongs(list);
+    return getTrendingJamendo(limit).catch(() => [] as Song[]); // last resort
   });
 }
 
-/** New releases — deduplicated */
+/** New releases — fresh Hindi, Punjabi and English songs from JioSaavn */
 export function getNewReleases(limit = 20): Promise<Song[]> {
   const key = `releases:${limit}`;
   return withDedup(key, async () => {
-    const [saavn, jamendo] = await Promise.all([
-      searchSaavnSongs(`new hindi songs ${YEAR}`, limit),
-      searchJamendo(`new releases ${YEAR}`, limit),
+    const per = Math.ceil(limit / 2);
+    const [hindi, punjabi, english] = await Promise.all([
+      searchSaavnSongs(`new hindi songs ${YEAR}`, per),
+      searchSaavnSongs(`new punjabi songs ${YEAR}`, Math.ceil(per / 2)),
+      searchSaavnSongs(`latest english songs ${YEAR}`, Math.ceil(per / 2)),
     ]);
+    // interleave so the shelf isn't one language block after another
+    const mixed: Song[] = [];
+    for (let i = 0; i < per; i++) [hindi[i], punjabi[i], english[i]].forEach(s => s && mixed.push(s));
+    return dedupSongs(mixed).slice(0, limit);
+  });
+}
+
+/** Top songs by artist */
+export function getArtistSongs(artistName: string, limit = 10): Promise<Song[]> {
+  const key = `artist:${artistName.toLowerCase()}:${limit}`;
+  return withDedup(key, async () => {
+    const saavn = await searchSaavnSongs(artistName, limit);
+    if (saavn.length >= 3) return dedupSongs(saavn);
+    const jamendo = await searchJamendo(artistName, limit).catch(() => [] as Song[]);
     return dedupSongs([...saavn, ...jamendo]);
   });
 }
 
-/** Top songs by artist — deduplicated */
-export function getArtistSongs(artistName: string, limit = 10): Promise<Song[]> {
-  const key = `artist:${artistName.toLowerCase()}:${limit}`;
-  return withDedup(key, async () => {
-    const [saavn, jamendo] = await Promise.all([
-      searchSaavnSongs(artistName, limit),
-      searchJamendo(artistName, limit),
-    ]);
-    return dedupSongs([...saavn, ...jamendo]);
-  });
+/**
+ * Prefer songs with their own artwork: originals first, and songs whose cover
+ * already appeared earlier in the list (same compilation art) pushed to the end.
+ */
+export function uniqueArt(list: Song[]): Song[] {
+  const seen = new Set<string>();
+  const fresh: Song[] = [];
+  const repeats: Song[] = [];
+  for (const s of originalsFirst(list)) {
+    const key = s.imageUrl?.replace(/\d{2,3}x\d{2,3}/, '') ?? s.id;
+    if (seen.has(key)) repeats.push(s); else { seen.add(key); fresh.push(s); }
+  }
+  return [...fresh, ...repeats];
 }
 
 /** Single song by JioSaavn song ID */
