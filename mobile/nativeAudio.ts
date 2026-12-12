@@ -61,8 +61,6 @@ function safe<A extends unknown[]>(fn: (...args: A) => void) {
   return (...args: A) => { try { fn(...args); } catch (err) { console.warn('[vibify audio]', err); } };
 }
 
-const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((u, i) => u === b[i]);
-const isPrefix = (a: string[], b: string[]) => a.length <= b.length && a.every((u, i) => u === b[i]);
 
 export class NativeAudioController {
   private playlist: AudioPlaylist | null = null;
@@ -204,24 +202,37 @@ export class NativeAudioController {
     this.emit({ kind: 'ended' });
   }
 
-  /** Replace the whole native playlist (only when the queue really changed). */
-  private load(queue: string[], index: number, at: number) {
+  /*
+   * Why the playlist is handled this way: Android's media session (Media3)
+   * crashes the app with "Invalid PlayerInfo update, old index: N (count=N+1),
+   * new index = N+1" when the player jumps to an item that was only just added
+   * (add + skipTo in one go — exactly what happened when autoplay appended songs
+   * at the end of the queue, a few songs in). So:
+   *   • the player only ever jumps to items it already had before this change;
+   *   • a song that isn't in the list yet starts a NEW list with that song at
+   *     index 0 — no jump at all.
+   */
+
+  /** Replace the native playlist with `list`, playing its first song (index 0 — no jump). */
+  private loadFrom(list: string[], at: number) {
     const pl = this.playlist;
-    if (!pl) return;
-    this.index = index; // set first so the resulting trackChanged is recognised as ours
+    if (!pl || !list.length) return;
+    this.index = 0; // set first so the resulting trackChanged is recognised as ours
     this.settleUntil = Date.now() + 2000;
     pl.clear();
-    queue.forEach(uri => pl.add({ uri }));
-    this.sources = [...queue];
+    list.forEach(uri => pl.add({ uri }));
+    this.sources = [...list];
     this.pending = null;
-    pl.skipTo(index);
-    this.index = index;
     if (at > 1) pl.seekTo(at).catch(() => {});
+  }
+
+  private load(queue: string[], index: number, at: number) {
+    this.loadFrom(queue.slice(index, index + 150), at);
   }
 
   private skip(index: number) {
     const pl = this.playlist;
-    if (!pl) return;
+    if (!pl || index < 0 || index >= this.sources.length) return;
     this.index = index;
     // Already on it (e.g. the lock screen moved there first): don't restart the song
     if (pl.currentIndex === index) return;
@@ -229,17 +240,43 @@ export class NativeAudioController {
     pl.skipTo(index);
   }
 
+  /**
+   * Where the native list sits inside the website's queue: k such that
+   * sources === queue.slice(k, k + sources.length) (or the queue ends inside it).
+   * -1 if it doesn't line up.
+   */
+  private offsetIn(queue: string[], index: number): number {
+    const n = this.sources.length;
+    if (!n) return -1;
+    const fits = (k: number) => {
+      if (k < 0 || k >= queue.length) return false;
+      const m = Math.min(n, queue.length - k);
+      for (let j = 0; j < m; j++) if (this.sources[j] !== queue[k + j]) return false;
+      return true;
+    };
+    const p = this.sources.indexOf(queue[index]);
+    if (p >= 0 && fits(index - p)) return index - p;
+    for (let k = 0; k < queue.length; k++) if (queue[k] === this.sources[0] && fits(k)) return k;
+    return -1;
+  }
+
   /** Bring the native playlist in line with the website's queue. */
   private syncQueue(queue: string[], index: number, songChanging: boolean, at = 0) {
     const pl = this.playlist;
     if (!pl || !queue.length) return;
-    if (sameList(queue, this.sources)) {
-      this.skip(index);
-    } else if (isPrefix(this.sources, queue) && this.sources.length > 0) {
-      // songs were appended (autoplay / add to queue): extend without interrupting
-      queue.slice(this.sources.length).forEach(uri => pl.add({ uri }));
-      this.sources = [...queue];
-      this.skip(index);
+    const k = this.offsetIn(queue, index);
+    const target = k >= 0 ? index - k : -1;
+    if (k >= 0 && target >= 0 && target < this.sources.length) {
+      // the song is already in the list: jump there (safe), then append any new
+      // songs after the list — never jumping onto one of those
+      const before = this.sources.length;
+      this.skip(target);
+      const extra = queue.slice(k + before, k + 150);
+      if (extra.length) {
+        extra.forEach(uri => pl.add({ uri }));
+        this.sources = [...this.sources, ...extra];
+      }
+      this.pending = null;
     } else if (!songChanging && this.sources[pl.currentIndex] === queue[index]) {
       // the same song keeps playing — don't interrupt it, apply at the next change
       this.pending = { queue, index };
