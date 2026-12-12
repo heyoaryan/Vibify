@@ -9,6 +9,11 @@
  *   GET  ?action=get&id=…&since=<version>             → { room } | { unchanged: true }
  *   POST {action:'update', id, patch}                 → { room }
  *   POST {action:'leave', id}                         → { ok }
+ *   POST {action:'heartbeat', id}                     → { room }  (marks you present,
+ *                                                         drops members silent for 75s)
+ *
+ * Every room row also carries server_now (epoch seconds) so clients can work
+ * out the live position: position + (server_now - position_at) while playing.
  *
  * Rows are returned in the same snake_case shape the client already understands.
  */
@@ -25,7 +30,7 @@ function code(): string {
   return c;
 }
 
-type Room = Record<string, unknown> & { id: string; version: number; members: Array<{ id: string }> };
+type Room = Record<string, unknown> & { id: string; version: number; host_id: string; members: Array<{ id: string }> };
 
 const memberFilter = (userId: string) => JSON.stringify([{ id: userId }]);
 
@@ -34,7 +39,7 @@ export default handle(async (req, res) => {
   const user = await requireUser(req);
   const b = body<Record<string, unknown>>(req);
   const action = q(req, 'action') || String(b.action ?? '');
-  const me = { id: user.id, name: user.name, avatar: user.avatar ?? undefined };
+  const me = { id: user.id, name: user.name, avatar: user.avatar ?? undefined, seen: Date.now() / 1000 };
 
   switch (action) {
     case 'create': {
@@ -49,7 +54,7 @@ export default handle(async (req, res) => {
           values (${code()}, ${user.id}, ${JSON.stringify([me])}::jsonb, 'waiting', false, 0, ${maxMembers},
                   ${JSON.stringify(queue)}::jsonb, 0, ${user.id})
           on conflict (code) do nothing
-          returning *`;
+          returning *, extract(epoch from now())::float8 as server_now`;
         if (room) { res.status(200).json({ room }); return; }
       }
       throw new HttpError(500, 'Could not create a room, please retry');
@@ -57,7 +62,7 @@ export default handle(async (req, res) => {
 
     case 'join': {
       const roomCode = String(b.code ?? '').trim().toUpperCase();
-      const [existing] = await rows<Room>`select * from rooms where code = ${roomCode}`;
+      const [existing] = await rows<Room>`select *, extract(epoch from now())::float8 as server_now from rooms where code = ${roomCode}`;
       if (!existing) throw new HttpError(404, 'Room not found');
       if (existing.members.some(m => m.id === user.id)) {
         res.status(200).json({ room: existing });
@@ -70,7 +75,7 @@ export default handle(async (req, res) => {
         where id = ${existing.id}
           and jsonb_array_length(members) < max_members
           and not members @> ${memberFilter(user.id)}::jsonb
-        returning *`;
+        returning *, extract(epoch from now())::float8 as server_now`;
       if (!room) throw new HttpError(409, 'Room is full');
       res.status(200).json({ room });
       return;
@@ -80,7 +85,7 @@ export default handle(async (req, res) => {
       const id = q(req, 'id');
       const since = Number(q(req, 'since') || -1);
       const [room] = await rows<Room>`
-        select * from rooms where id = ${id} and members @> ${memberFilter(user.id)}::jsonb`;
+        select *, extract(epoch from now())::float8 as server_now from rooms where id = ${id} and members @> ${memberFilter(user.id)}::jsonb`;
       if (!room) throw new HttpError(404, 'Room not found');
       if (room.version === since) { res.status(200).json({ unchanged: true, version: since }); return; }
       res.status(200).json({ room });
@@ -106,6 +111,7 @@ export default handle(async (req, res) => {
           status          = coalesce(${status}::text, status),
           is_playing      = coalesce(${isPlaying}::boolean, is_playing),
           position        = coalesce(${position}::float8, position),
+          position_at     = case when ${position}::float8 is not null then extract(epoch from now()) else position_at end,
           current_song    = case when ${hasSong}::boolean then ${song}::jsonb else current_song end,
           current_song_id = case when ${hasSong}::boolean then ${songId}::text else current_song_id end,
           queue           = coalesce(${queue}::jsonb, queue),
@@ -114,8 +120,39 @@ export default handle(async (req, res) => {
           version         = version + 1,
           updated_at      = now()
         where id = ${id} and members @> ${memberFilter(user.id)}::jsonb
-        returning *`;
+        returning *, extract(epoch from now())::float8 as server_now`;
       if (!room) throw new HttpError(404, 'Room not found');
+      res.status(200).json({ room });
+      return;
+    }
+
+    case 'heartbeat': {
+      const id = String(b.id ?? '');
+      const [room] = await rows<Room>`
+        update rooms set
+          members = (
+            select coalesce(jsonb_agg(
+              case when m->>'id' = ${user.id}
+                   then m || jsonb_build_object('seen', extract(epoch from now()))
+                   else m end), '[]'::jsonb)
+            from jsonb_array_elements(members) m
+            where m->>'id' = ${user.id}
+               or coalesce((m->>'seen')::float8, extract(epoch from now())) > extract(epoch from now()) - 75
+          ),
+          version = version + 1,
+          updated_at = now()
+        where id = ${id} and members @> ${memberFilter(user.id)}::jsonb
+        returning *, extract(epoch from now())::float8 as server_now`;
+      if (!room) throw new HttpError(404, 'Room not found');
+      // Host went silent → hand the room to the next member
+      if (!room.members.some(m => m.id === room.host_id)) {
+        const [fixed] = await rows<Room>`
+          update rooms set host_id = members->0->>'id', version = version + 1
+          where id = ${id} and jsonb_array_length(members) > 0
+          returning *, extract(epoch from now())::float8 as server_now`;
+        res.status(200).json({ room: fixed ?? room });
+        return;
+      }
       res.status(200).json({ room });
       return;
     }

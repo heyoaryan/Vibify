@@ -100,3 +100,7 @@ create table if not exists playlist_songs (
 );
 
 create index if not exists playlist_songs_order_idx on playlist_songs (playlist_id, added_at);
+
+-- When the stored playback position was reported (server epoch seconds), so
+-- listeners can extrapolate where the song is now.
+alter table rooms add column if not exists position_at double precision not null default 0;

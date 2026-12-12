@@ -3,6 +3,7 @@ import { useCurrentUser } from '../auth';
 import { UserAvatar } from './UserAvatar';
 import { VibifyLogo } from './VibifyLogo';
 import { useNav } from '../nav';
+import { useRoom } from '../room';
 import type { NavSection } from '../types';
 
 const navItems: { id: NavSection; label: string; icon: typeof Home }[] = [
@@ -20,6 +21,7 @@ export function IconRail({
   onClose?: () => void;
 }) {
   const { view, navigate } = useNav();
+  const { roomState } = useRoom();
   const user = useCurrentUser();
 
   const activeSection: NavSection =
@@ -90,6 +92,15 @@ export function IconRail({
           )}
           <Users size={22} strokeWidth={view.name === 'room' ? 2.4 : 2} />
           {expanded && <span className="text-sm">Room</span>}
+          {roomState && expanded && (
+            roomState.status === 'playing' ? (
+              <span className="ml-auto flex items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-red-300">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" /> Live
+              </span>
+            ) : (
+              <span className="ml-auto rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200">In room</span>
+            )
+          )}
         </button>
 
        {/* Bottom: Account, then Settings */}

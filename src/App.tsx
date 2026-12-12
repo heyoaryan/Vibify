@@ -1,6 +1,7 @@
 import { useRef, useEffect, useState, useCallback, lazy, Suspense } from 'react';
 import { NavProvider, useNav } from './nav';
 import { PlayerProvider, usePlayer } from './player';
+import { RoomProvider } from './room';
 import { useLyrics } from './useLyrics';
 import { IconRail } from './components/IconRail';
 import { BottomNav } from './components/BottomNav';
@@ -158,6 +159,10 @@ function Shell() {
   const { view } = useNav();
   const { current } = usePlayer();
   const showPlayer = view.name !== 'room' && !!current;
+  const { navigate } = useNav();
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('room')) navigate({ name: 'room' });
+  }, [navigate]);
 
   return (
     <div className="relative flex h-[100dvh] flex-col overflow-hidden bg-ink-950 text-ink-50">
@@ -295,9 +300,11 @@ export default function App() {
     <PWAInstallProvider>
       <NavProvider>
         <PlayerProvider>
-          <LyricsPrefetcher />
-          <Shell />
-          <SongMenuHost />
+          <RoomProvider>
+            <LyricsPrefetcher />
+            <Shell />
+            <SongMenuHost />
+          </RoomProvider>
           <NoticeModal
             open={guestLimitOpen}
             onClose={() => setGuestLimitOpen(false)}

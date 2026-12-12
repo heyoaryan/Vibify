@@ -1,6 +1,7 @@
 import { Home, Library, ListMusic, Search, Users } from 'lucide-react';
 import { memo } from 'react';
 import { useNav } from '../nav';
+import { useRoom } from '../room';
 import type { NavSection } from '../types';
 
 const navItems: { id: NavSection; label: string; icon: typeof Home }[] = [
@@ -14,6 +15,7 @@ const navItems: { id: NavSection; label: string; icon: typeof Home }[] = [
 /** Phone / tablet tab bar — clean Material-style: tinted pill behind the active icon. */
 export const BottomNav = memo(function BottomNav() {
   const { view, navigate } = useNav();
+  const { roomState } = useRoom();
 
   const activeSection: NavSection =
     view.name === 'home' || view.name === 'search' || view.name === 'library' || view.name === 'playlists' || view.name === 'room'
@@ -44,7 +46,12 @@ export const BottomNav = memo(function BottomNav() {
                   active ? 'bg-brand-400/15 text-brand-300' : 'text-ink-400'
                 }`}
               >
-                <Icon size={21} strokeWidth={active ? 2.4 : 1.9} />
+                <span className="relative">
+                  <Icon size={21} strokeWidth={active ? 2.4 : 1.9} />
+                  {id === 'room' && roomState && (
+                    <span className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-red-400 ring-2 ring-ink-950" aria-label="In a room" />
+                  )}
+                </span>
               </span>
               <span className={`text-[10.5px] font-semibold leading-none transition-colors duration-300 ${active ? 'text-ink-50' : 'text-ink-400'}`}>
                 {label}
