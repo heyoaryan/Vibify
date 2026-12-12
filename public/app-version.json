@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "version": "1.2.0",
-  "url": "https://expo.dev/artifacts/eas/ypz3zR1g2k3UCttLohDjlBRKEzH1GpEhQLMQv7OFScQ.apk",
-  "notes": "Smoother playback, fixed songs skipping on their own, voice search, in-app updates."
+  "versionCode": 5,
+  "version": "1.2.1",
+  "url": "https://expo.dev/artifacts/eas/YRtCuHi51W1aWsJ2rn95UyQ0LN6-Pp_a_vQnBEUJ9Xg.apk",
+  "notes": "Fixes the app closing when you change songs (in the app and from the lock screen)."
 }
