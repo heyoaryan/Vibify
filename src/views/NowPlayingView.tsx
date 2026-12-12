@@ -4,7 +4,7 @@ import {
   X,
   ChevronUp, History, Sparkles,
 } from 'lucide-react';
-import { useState, useEffect, useLayoutEffect, useRef, memo, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, memo } from 'react';
 import { openArtist } from '../openArtist';
 
 // ─── Shimmer keyframes — injected once ───────────────────────────────────────
@@ -343,7 +343,7 @@ function useIsDesktop() {
 // (keyed by song id), so when the song changes the covers glide into their new
 // slots: the next cover slides into the centre and grows, the old one shrinks away.
 // ─────────────────────────────────────────────────────────────────────────────
-const ART_SIZE = 'w-[min(84vw,50vh,480px)]';
+const ART_SIZE = 'w-[min(88vw,60vh,560px)]';
 
 const ArtCarousel = memo(function ArtCarousel({
   queue, index, isPlaying, onPrev, onNext,
@@ -392,9 +392,11 @@ const ArtCarousel = memo(function ArtCarousel({
               />
             )}
             <div data-np-art={center ? '' : undefined}
-              className="relative h-full w-full overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/10 sm:rounded-3xl">
+              className="relative h-full w-full overflow-hidden rounded-[22px] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.85)] ring-1 ring-white/[0.12] sm:rounded-[30px]">
               <Artwork title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl}
-                className="h-full w-full" rounded="rounded-2xl sm:rounded-3xl" hiRes />
+                className="h-full w-full" rounded="rounded-[22px] sm:rounded-[30px]" hiRes />
+              {/* soft light sheen across the cover */}
+              <div aria-hidden className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.10] via-transparent to-black/20" />
             </div>
           </button>
         );
@@ -403,55 +405,6 @@ const ArtCarousel = memo(function ArtCarousel({
   );
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// LyricsPreview — small card under the controls with the current synced line.
-// Subscribes to position itself so the main view doesn't re-render each tick.
-// ─────────────────────────────────────────────────────────────────────────────
-const LyricsPreview = memo(function LyricsPreview({
-  lines, status, onOpen,
-}: {
-  lines: import('../lyrics').LyricLine[];
-  status: import('../lyricsApi').LyricsFetchStatus;
-  onOpen: () => void;
-}) {
-  const { position } = usePlayback();
-  const synced = status === 'synced';
-  const idx = useMemo(() => {
-    if (!synced) return -1;
-    let i = -1;
-    for (let k = 0; k < lines.length; k++) { if (lines[k].t <= position + 0.25) i = k; else break; }
-    return i;
-  }, [lines, position, synced]);
-
-  if (status === 'none' || status === 'idle' || (!lines.length && status !== 'loading')) return null;
-
-  const textLines = lines.filter(l => l.text.trim());
-  const currentLine = synced ? (lines[idx]?.text || '♪') : (textLines[0]?.text ?? '');
-  const nextLine = synced ? (lines.slice(idx + 1).find(l => l.text.trim())?.text ?? '') : (textLines[1]?.text ?? '');
-
-  return (
-    <button
-      onClick={onOpen}
-      className="mt-4 w-full rounded-2xl bg-white/[0.08] px-4 py-3 text-left ring-1 ring-white/10 backdrop-blur-md transition active:scale-[0.99]"
-    >
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-white/60">Lyrics</span>
-        <span className="text-[11px] font-semibold text-white/50">{synced ? 'Synced' : 'Tap to view'}</span>
-      </div>
-      {status === 'loading' ? (
-        <div className="mt-2 space-y-1.5">
-          <div className="h-3.5 w-3/4 animate-pulse rounded bg-white/15" />
-          <div className="h-3.5 w-1/2 animate-pulse rounded bg-white/10" />
-        </div>
-      ) : (
-        <>
-          <p key={currentLine} className="mt-1.5 line-clamp-2 font-display text-[17px] font-bold leading-snug text-white animate-fade-in">{currentLine}</p>
-          {nextLine && <p className="mt-0.5 line-clamp-1 text-sm font-semibold text-white/45">{nextLine}</p>}
-        </>
-      )}
-    </button>
-  );
-});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main NowPlayingView
@@ -611,14 +564,19 @@ export function NowPlayingView() {
           <ChevronDown size={20} />
         </button>
 
-         <div className="min-w-0 flex-1 px-2 text-center">
-           <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-white/50 sm:text-[11px]">
-             {current.album ? <><span className="hidden min-[380px]:inline">Playing from </span>album</> : 'Now playing'}
-           </p>
-           <p className="line-clamp-1 text-xs font-semibold leading-tight text-white sm:text-sm">{current.album || current.artist}</p>
-         </div>
+        <div className="flex-1" />
 
         <div className="flex items-center gap-1">
+          <button
+            onClick={() => toggleLike(current)}
+            aria-label={songLiked ? 'Unlike' : 'Like'}
+            aria-pressed={songLiked}
+            className={`grid h-10 w-10 place-items-center rounded-full backdrop-blur sm:h-11 sm:w-11
+              transition-all hover:scale-105 active:scale-95
+              ${songLiked ? 'bg-accent-500/25 text-accent-400' : 'bg-white/10 text-white'}`}
+          >
+            <Heart size={16} className={songLiked ? 'fill-accent-400' : ''} />
+          </button>
           <button
             onClick={toggleLyrics}
             aria-label="Lyrics"
@@ -738,30 +696,6 @@ export function NowPlayingView() {
           <ArtCarousel queue={queue} index={index} isPlaying={isPlaying} onPrev={prev} onNext={next} />
         </div>
 
-        {/* Title + like — hidden when lyrics open */}
-        <div className={`mt-3 flex items-start justify-between gap-3 px-0.5 ${ART_SIZE}
-          transition-all duration-300
-          ${showLyrics ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
-           <div className="min-w-0">
-             <h1 className="line-clamp-2 break-words font-display text-xl font-bold leading-tight text-white sm:text-2xl">
-               {current.title}
-             </h1>
-             <button
-               onClick={() => openArtist(current.artist, navigate)}
-               className="mt-0.5 line-clamp-1 break-words text-left text-[15px] leading-snug text-white/65 underline-offset-2 hover:text-white hover:underline"
-             >
-               {current.artist}
-             </button>
-           </div>
-          <button
-            onClick={() => current && toggleLike(current)}
-            aria-label={songLiked ? 'Unlike' : 'Like'}
-            className={`grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors
-              ${songLiked ? 'text-accent-400' : 'text-white/70 hover:text-white'}`}
-          >
-            <Heart size={22} className={songLiked ? 'fill-accent-400' : ''} />
-          </button>
-        </div>
         </div>{/* end swipeable card */}
       </div>
 
@@ -774,9 +708,6 @@ export function NowPlayingView() {
           {/* SeekBar subscribes to position internally */}
           <SeekBar seek={seek} songDuration={current.duration} />
           {controlsRow}
-          {!showLyrics && (
-            <LyricsPreview lines={lyricsLines} status={lyricsStatus} onOpen={() => setLyricsOpen(true)} />
-          )}
         </div>
       </div>
 
