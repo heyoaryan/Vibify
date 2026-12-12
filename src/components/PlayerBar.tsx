@@ -72,10 +72,12 @@ export const PlayerBar = memo(function PlayerBar() {
             aria-label="Open now playing"
             className="group relative grid min-h-[44px] min-w-[44px] shrink-0 place-items-center"
           >
-            <Artwork
-              title={current.title} hue={current.hue} hue2={current.hue2} imageUrl={current.imageUrl}
-              className="h-10 w-10 shadow-md sm:h-11 sm:w-11 lg:h-14 lg:w-14" rounded="rounded-lg"
-            />
+            <span data-mini-art className="block">
+              <Artwork
+                title={current.title} hue={current.hue} hue2={current.hue2} imageUrl={current.imageUrl}
+                className="h-10 w-10 shadow-md sm:h-11 sm:w-11 lg:h-14 lg:w-14" rounded="rounded-lg"
+              />
+            </span>
             <div className="absolute inset-0 grid place-items-center rounded-lg bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
               <Maximize2 size={14} className="text-white" />
             </div>

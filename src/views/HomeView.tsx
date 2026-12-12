@@ -9,6 +9,7 @@ import { Artwork } from '../components/Artwork';
 import { SongRowCard } from '../components/Cards';
 import { getTrendingSongs, getNewReleases, getArtistSongs, searchSongs, getSongDetails, getHomeFeed, dedupeSongs, uniqueArt, resolveOriginals, type Collection } from '../saavn';
 import { CollectionShelf } from '../components/CollectionCard';
+import { ArtistSpotlight } from '../components/ArtistSpotlight';
 
 const YEAR = new Date().getFullYear();
 import { getRecommendations } from '../recommendations';
@@ -76,6 +77,18 @@ export const HomeView = memo(function HomeView() {
   const { playSongs, current, isPlaying, togglePlay } = usePlayer();
   const historyPlays = useRecentlyPlayed();
   const user = useCurrentUser();
+  // Most-played artist in this account's history (first-listed artist of each song)
+  const favouriteArtist = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of historyPlays) {
+      const a = p.artist.split(',')[0].trim();
+      if (a && a !== 'Unknown') counts.set(a, (counts.get(a) ?? 0) + 1);
+    }
+    let best = '';
+    let n = 0;
+    counts.forEach((c, a) => { if (c > n) { best = a; n = c; } });
+    return n >= 2 ? best : '';
+  }, [historyPlays]);
   const firstName = user.isGuest ? '' : user.name.split(' ')[0];
 
   const [quickPicks, setQuickPicks]   = useState<Song[]>(_homeCache?.quickPicks ?? []);
@@ -496,33 +509,9 @@ export const HomeView = memo(function HomeView() {
         </section>
       )}
 
-      {/* ── Artist spotlight ── */}
-      {!loading && spotlight && (
-        <section
-          className="relative overflow-hidden rounded-2xl border border-white/5 p-5 sm:rounded-3xl sm:p-6 lg:p-8"
-          style={{ background: `linear-gradient(135deg, hsl(${spotlight.hue} 55% 20%), hsl(${spotlight.hue2} 45% 12%))` }}
-        >
-          <div className="pointer-events-none absolute inset-0 opacity-20 mix-blend-overlay"
-            style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, #fff 1px, transparent 0)', backgroundSize: '4px 4px' }} />
-          <div className="relative flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:gap-6">
-            <Artwork title={spotlight.title} hue={spotlight.hue} hue2={spotlight.hue2} imageUrl={spotlight.imageUrl}
-              className="h-24 w-24 shrink-0 shadow-2xl sm:h-28 sm:w-28 lg:h-32 lg:w-32" rounded="rounded-2xl" />
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold uppercase tracking-wider text-brand-400">Artist spotlight</p>
-              <h2 className="mt-1 font-display text-xl font-bold text-ink-50 sm:text-2xl lg:text-3xl">{spotlight.artist}</h2>
-              <p className="mt-1 max-w-md text-xs text-ink-200 sm:text-sm line-clamp-2">
-                "{spotlight.title}" — from {spotlight.album} ({spotlight.year})
-              </p>
-              <button
-                onClick={() => play(spotlight, [spotlight, ...trending])}
-                className="mt-3 flex items-center gap-2 rounded-full bg-brand-400 px-4 py-2 text-sm font-semibold
-                  text-ink-950 shadow-glow transition-transform hover:scale-105 active:scale-95 sm:mt-4 sm:px-5 sm:py-2.5"
-              >
-                <Play size={16} className="fill-ink-950 translate-x-[1px]" /> Play
-              </button>
-            </div>
-          </div>
-        </section>
+      {/* ── Artist spotlight: the listener's favourite artist (or a trending one) ── */}
+      {!loading && (favouriteArtist || spotlight) && (
+        <ArtistSpotlight artistName={favouriteArtist || spotlight!.artist} />
       )}
     </div>
   );

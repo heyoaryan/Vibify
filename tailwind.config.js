@@ -91,6 +91,15 @@ export default {
           '60%':  { opacity: '1' },
           '100%': { transform: 'translateY(92%) scaleY(0.08) scaleX(0.92)', opacity: '0', borderRadius: '20px' },
         },
+        // Now Playing appears behind the flying artwork
+        'np-fade-in': {
+          '0%':   { opacity: '0', transform: 'translateY(24px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
+        'np-fade-out': {
+          '0%':   { opacity: '1', transform: 'translateY(0)' },
+          '100%': { opacity: '0', transform: 'translateY(40px)' },
+        },
         'spin-vinyl': {
           '100%': { transform: 'rotate(360deg)' },
         },
@@ -128,6 +137,8 @@ export default {
         'scale-in': 'scale-in 0.3s cubic-bezier(0.22,1,0.36,1) both',
         'np-slide-up': 'np-expand 0.46s cubic-bezier(0.32,0.72,0,1) both',
         'np-slide-down': 'np-collapse 0.38s cubic-bezier(0.32,0,0.67,0) both',
+        'np-fade-in': 'np-fade-in 0.34s cubic-bezier(0.32,0.72,0,1) both',
+        'np-fade-out': 'np-fade-out 0.34s cubic-bezier(0.32,0,0.67,0) both',
         'spin-vinyl': 'spin-vinyl 20s linear infinite',
         'bar-rise': 'bar-rise 0.9s ease-in-out infinite',
         'float-glow': 'float-glow 4s ease-in-out infinite',

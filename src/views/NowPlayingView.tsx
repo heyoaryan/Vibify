@@ -1,7 +1,7 @@
 import {
   ChevronDown, Heart, ListMusic, Mic2, MoreHorizontal,
   Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward,
-  Share2, ListPlus, User, Info, X, Check, ChevronRight,
+  X,
   ChevronUp, History, Sparkles,
 } from 'lucide-react';
 import { useState, useEffect, useRef, memo, useMemo } from 'react';
@@ -43,240 +43,15 @@ import { Lyrics } from '../components/Lyrics';
 import { useLikes } from '../likes';
 import { getSettings } from '../settings';
 import { openSongMenu } from '../components/SongMenu';
-import { toast } from '../toast';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared backdrop + portal wrapper
 // ─────────────────────────────────────────────────────────────────────────────
-function Overlay({
-  onClose,
-  children,
-}: {
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  // Lock body scroll while overlay is open
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
-  }, []);
-
-  // Escape key
-  useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', h);
-    return () => document.removeEventListener('keydown', h);
-  }, [onClose]);
-
-  return (
-    <div
-      className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center"
-      aria-modal="true"
-      role="dialog"
-    >
-      {/* Backdrop — click to dismiss */}
-      <div
-        className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade-in"
-        onClick={onClose}
-      />
-      {children}
-    </div>
-  );
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Action Sheet  (3-dot menu)
 // ─────────────────────────────────────────────────────────────────────────────
-function ActionSheet({ song, onClose }: { song: Song; onClose: () => void }) {
-  const { playNext } = usePlayer();
-  const { navigate } = useNav();
-  const [copied, setCopied] = useState(false);
-  const [showInfo, setShowInfo] = useState(false);
 
-  const handleShare = async () => {
-    const text = `${song.title} — ${song.artist}`;
-    if (navigator.share) {
-      try { await navigator.share({ title: song.title, text, url: window.location.href }); }
-      catch { /* cancelled */ }
-      onClose();
-    } else {
-      try { await navigator.clipboard.writeText(text); } catch { /* denied */ }
-      setCopied(true);
-      setTimeout(() => { setCopied(false); onClose(); }, 1400);
-    }
-  };
-
-  const handlePlayNext = () => { playNext(song); toast('Playing next'); onClose(); };
-  const handleAddToPlaylist = () => { onClose(); openSongMenu(song, 'playlist'); };
-
-  const handleGoToArtist = () => {
-    onClose();
-    openArtist(song.artist, navigate);
-  };
-
-  return (
-    <Overlay onClose={onClose}>
-      {/*
-        Exact same container as QueueDrawer:
-        Mobile  → slides up from bottom, full-width, 80dvh height, rounded top corners
-        Desktop → centered modal card, 70dvh height, max-w-md, all rounded corners
-      */}
-      <div
-        className={[
-          'relative z-10 flex w-full flex-col overflow-hidden',
-          // mobile — content-driven height, cap at 85dvh so it never overflows screen
-          'max-h-[85dvh] rounded-t-3xl',
-          // desktop — same content-driven, centered card
-          'sm:mb-6 sm:max-w-md sm:rounded-3xl',
-          // same animations as queue
-          'animate-sheet-up sm:animate-sheet-in',
-          // same glass bg
-          'border border-white/10 bg-ink-900/96 shadow-2xl backdrop-blur-2xl',
-        ].join(' ')}
-        onClick={e => e.stopPropagation()}
-      >
-        {/* Drag handle — mobile only */}
-        <div className="flex justify-center pb-1 pt-3 sm:hidden">
-          <div className="h-[5px] w-12 rounded-full bg-white/20" />
-        </div>
-
-        {/* Header — same pattern as queue drawer */}
-        <div className="flex shrink-0 items-center gap-3 border-b border-white/[0.07] px-5 py-3.5">
-          <Artwork
-            title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl}
-            className="h-12 w-12 shrink-0" rounded="rounded-xl"
-          />
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-display text-base font-bold text-white">{song.title}</p>
-            <p className="truncate text-xs text-white/40">{song.artist} · {song.album}</p>
-          </div>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 text-white/60
-              transition-colors hover:bg-white/20 hover:text-white"
-          >
-            <X size={17} />
-          </button>
-        </div>
-
-        {/* Scrollable actions list */}
-        <div
-          className="no-scrollbar overflow-y-auto py-2"
-          style={{ paddingBottom: 'max(8px, env(safe-area-inset-bottom, 8px))' }}
-        >
-          <ul>
-            {/* Share */}
-            <ActionRow
-              icon={copied ? Check : Share2}
-              iconBg="hsl(200 60% 36%)"
-              label={copied ? 'Copied!' : ((navigator as Navigator & { share?: () => void }).share ? 'Share song' : 'Copy song info')}
-              onClick={handleShare}
-              active={copied}
-            />
-            {/* Play next */}
-            <ActionRow
-              icon={ListPlus}
-              iconBg="hsl(260 55% 38%)"
-              label="Play next"
-              onClick={handlePlayNext}
-            />
-            {/* Add to playlist */}
-            <ActionRow
-              icon={ListMusic}
-              iconBg="hsl(330 55% 38%)"
-              label="Add to playlist"
-              onClick={handleAddToPlaylist}
-              suffix={<ChevronRight size={15} className="text-white/30" />}
-            />
-            {/* Go to artist */}
-            <ActionRow
-              icon={User}
-              iconBg="hsl(170 50% 32%)"
-              label={`Go to artist · ${song.artist}`}
-              onClick={handleGoToArtist}
-              suffix={<ChevronRight size={15} className="text-white/30" />}
-            />
-            {/* Song info — toggle */}
-            <ActionRow
-              icon={Info}
-              iconBg="hsl(30 55% 34%)"
-              label="Song info"
-              onClick={() => setShowInfo(v => !v)}
-              suffix={
-                <ChevronRight
-                  size={15}
-                  className={`text-white/30 transition-transform duration-200 ${showInfo ? 'rotate-90' : ''}`}
-                />
-              }
-            />
-
-            {/* Expandable song info panel */}
-            {showInfo && (
-              <li className="mx-4 mb-1 mt-0.5 overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.03]">
-                {(
-                  [
-                    ['Title',    song.title],
-                    ['Artist',   song.artist],
-                    ['Album',    song.album],
-                    ['Year',     String(song.year)],
-                    ['Genre',    song.genre],
-                    ['Duration', formatTime(song.duration)],
-                  ] as [string, string][]
-                ).map(([label, value], i, arr) => (
-                  <div
-                    key={label}
-                    className={`flex items-center justify-between gap-4 px-4 py-2.5 text-xs
-                      ${i < arr.length - 1 ? 'border-b border-white/[0.05]' : ''}`}
-                  >
-                    <span className="shrink-0 text-white/40">{label}</span>
-                    <span className="truncate text-right font-medium text-white/80">{value}</span>
-                  </div>
-                ))}
-              </li>
-            )}
-          </ul>
-        </div>
-      </div>
-    </Overlay>
-  );
-}
-
-function ActionRow({
-  icon: Icon,
-  iconBg,
-  label,
-  onClick,
-  suffix,
-  active = false,
-}: {
-  icon: React.ElementType;
-  iconBg: string;
-  label: string;
-  onClick: () => void;
-  suffix?: React.ReactNode;
-  active?: boolean;
-}) {
-  return (
-    <li>
-      <button
-        onClick={onClick}
-        className={`flex w-full items-center gap-3.5 px-4 py-3 text-left transition-colors
-          hover:bg-white/[0.05] active:bg-white/10 ${active ? 'text-brand-400' : 'text-white'}`}
-      >
-        <div
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-xl"
-          style={{ background: iconBg }}
-        >
-          <Icon size={17} className="text-white" />
-        </div>
-        <span className="flex-1 text-sm font-medium">{label}</span>
-        {suffix}
-      </button>
-    </li>
-  );
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Queue  — bottom sheet on phones, side panel on desktop
@@ -327,9 +102,9 @@ function QueueDrawer({
   useEffect(() => {
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('keydown', h);
-    return () => { document.body.style.overflow = prev; document.removeEventListener('keydown', h); };
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); onClose(); } };
+    document.addEventListener('keydown', h, true);
+    return () => { document.body.style.overflow = prev; document.removeEventListener('keydown', h, true); };
   }, [onClose]);
 
   const chip = (active: boolean) =>
@@ -560,6 +335,67 @@ function useIsDesktop() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// ArtCarousel — the queue's covers on a rail. Each cover keeps its element
+// (keyed by song id), so when the song changes the covers glide into their new
+// slots: the next cover slides into the centre and grows, the old one shrinks away.
+// ─────────────────────────────────────────────────────────────────────────────
+const ART_SIZE = 'w-[min(84vw,50vh,480px)]';
+
+const ArtCarousel = memo(function ArtCarousel({
+  queue, index, isPlaying, onPrev, onNext,
+}: {
+  queue: Song[]; index: number; isPlaying: boolean; onPrev: () => void; onNext: () => void;
+}) {
+  const slots: Array<{ offset: number; song: Song }> = [];
+  for (let o = -2; o <= 2; o++) {
+    const song = queue[index + o];
+    if (song) slots.push({ offset: o, song });
+  }
+  return (
+    <div className={`relative mx-auto aspect-square ${ART_SIZE}`}>
+      {slots.map(({ offset, song }) => {
+        const center = offset === 0;
+        const scale = center ? (isPlaying ? 1 : 0.93) : 0.72;
+        const opacity = center ? 1 : Math.abs(offset) === 1 ? 0.5 : 0;
+        return (
+          <button
+            key={song.id}
+            type="button"
+            tabIndex={center || Math.abs(offset) > 1 ? -1 : 0}
+            aria-label={center ? undefined : `${offset < 0 ? 'Previous' : 'Next'}: ${song.title}`}
+            onClick={center ? undefined : offset < 0 ? onPrev : onNext}
+            className={`absolute inset-0 ${center ? 'cursor-default' : 'cursor-pointer'}`}
+            style={{
+              transform: `translateX(${offset * 96}%) scale(${scale})`,
+              opacity,
+              zIndex: center ? 2 : 1,
+              pointerEvents: Math.abs(offset) > 1 ? 'none' : undefined,
+              transition: 'transform 560ms cubic-bezier(0.32,0.72,0,1), opacity 560ms ease, filter 560ms ease',
+              filter: center ? 'none' : 'brightness(0.75) saturate(0.9)',
+            }}
+          >
+            {center && (
+              <div
+                aria-hidden
+                className="absolute -inset-4 rounded-[2rem] opacity-55 blur-2xl"
+                style={song.imageUrl
+                  ? { backgroundImage: `url(${imgSize(song.imageUrl, 50)})`, backgroundSize: 'cover' }
+                  : { background: `linear-gradient(135deg, hsl(${song.hue} 70% 45%), hsl(${song.hue2} 70% 30%))` }}
+              />
+            )}
+            <div data-np-art={center ? '' : undefined}
+              className="relative h-full w-full overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/10 sm:rounded-3xl">
+              <Artwork title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl}
+                className="h-full w-full" rounded="rounded-2xl sm:rounded-3xl" hiRes />
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // LyricsPreview — small card under the controls with the current synced line.
 // Subscribes to position itself so the main view doesn't re-render each tick.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -622,13 +458,10 @@ export function NowPlayingView() {
   const closeOverlay = useNowPlayingClose();
   const { navigate } = useNav();
   const { isLiked, toggle: toggleLike } = useLikes();
-  const prevSong = index > 0 ? queue[index - 1] : (repeat === 'all' ? queue[queue.length - 1] : undefined);
-  const nextSong = index < queue.length - 1 ? queue[index + 1] : (repeat === 'all' ? queue[0] : undefined);
 
   const songLiked = isLiked(current?.id ?? '');
   const [lyricsOpen,      setLyricsOpen]      = useState(false);
   const [queueOpen,       setQueueOpen]       = useState(false);
-  const [actionSheetOpen, setActionSheetOpen] = useState(false);
   const isDesktop = useIsDesktop();
 
   // ── Lyrics — fetched in background by LyricsPrefetcher in App.tsx.
@@ -650,7 +483,6 @@ export function NowPlayingView() {
   // enterDir: direction the new card enters from ('left' | 'right' | null)
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
-  const [swipeAnim, setSwipeAnim] = useState<'exit-left' | 'exit-right' | 'enter-left' | 'enter-right' | null>(null);
   const swipeLocked = useRef(false);
 
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -660,7 +492,7 @@ export function NowPlayingView() {
 
   const handleTouchEnd = (e: React.TouchEvent) => {
     if (touchStartX.current === null || touchStartY.current === null) return;
-    if (lyricsOpen || queueOpen || actionSheetOpen) return;
+    if (lyricsOpen || queueOpen) return;
     if (swipeLocked.current) return;
 
     const dx = e.changedTouches[0].clientX - touchStartX.current;
@@ -672,23 +504,8 @@ export function NowPlayingView() {
     if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
 
     swipeLocked.current = true;
-    const goingNext = dx < 0; // swipe left → next song
-
-    // 1. Exit current card in swipe direction
-    setSwipeAnim(goingNext ? 'exit-left' : 'exit-right');
-
-    setTimeout(() => {
-      // 2. Change song (instant — audio crossfade handles audio)
-      if (goingNext) next(); else prev();
-
-      // 3. Enter new card from opposite side
-      setSwipeAnim(goingNext ? 'enter-right' : 'enter-left');
-
-      setTimeout(() => {
-        setSwipeAnim(null);
-        swipeLocked.current = false;
-      }, 320);
-    }, 220);
+    if (dx < 0) next(); else prev(); // the carousel glides to the new cover
+    setTimeout(() => { swipeLocked.current = false; }, 450);
   };
 
   if (!current) {
@@ -795,7 +612,7 @@ export function NowPlayingView() {
             <ListMusic size={16} />
           </button>
           <button
-            onClick={() => setActionSheetOpen(true)}
+            onClick={() => openSongMenu(current)}
             aria-label="More options"
             className="grid h-10 w-10 place-items-center rounded-full bg-white/10 text-white sm:h-11 sm:w-11
               backdrop-blur transition-transform hover:scale-105 active:scale-95"
@@ -817,7 +634,7 @@ export function NowPlayingView() {
                     ? { backgroundImage: `url(${imgSize(current.imageUrl, 50)})`, backgroundSize: 'cover' }
                     : { background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
                 />
-                <div className={`relative h-full w-full overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/10 transition-transform duration-700 ${isPlaying ? 'scale-100' : 'scale-[0.95]'}`}>
+                <div data-np-art className={`relative h-full w-full overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/10 transition-transform duration-700 ${isPlaying ? 'scale-100' : 'scale-[0.95]'}`}>
                   <Artwork title={current.title} hue={current.hue} hue2={current.hue2} imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-xl" hiRes />
                 </div>
               </div>
@@ -839,7 +656,7 @@ export function NowPlayingView() {
                   <Heart size={18} className={songLiked ? 'fill-accent-400' : ''} />
                 </button>
                 <button
-                  onClick={() => setActionSheetOpen(true)}
+                  onClick={() => openSongMenu(current)}
                   aria-label="More options"
                   className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/10 text-white/80 hover:text-white"
                 >
@@ -888,61 +705,16 @@ export function NowPlayingView() {
           </div>
         )}
 
-        {/* Swipeable card — artwork + visualizer + title */}
-        <div
-          className={[
-            'flex w-full flex-col items-center gap-3 sm:gap-4',
-            swipeAnim === 'exit-left'  ? 'swipe-exit-left'  : '',
-            swipeAnim === 'exit-right' ? 'swipe-exit-right' : '',
-            swipeAnim === 'enter-left' ? 'swipe-enter-left' : '',
-            swipeAnim === 'enter-right'? 'swipe-enter-right': '',
-          ].join(' ')}
-        >
-        {/* Album art carousel — prev / next peek from the sides; hidden when lyrics open */}
-        <div className={`relative w-full transition-all duration-300 ease-out
+        {/* Swipeable card — artwork carousel + title */}
+        <div className="flex w-full flex-col items-center gap-3 sm:gap-4">
+        <div className={`relative w-full transition-opacity duration-300 ease-out
           ${lyricsOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
-          {prevSong && (
-            <button
-              onClick={prev}
-              aria-label={`Previous: ${prevSong.title}`}
-              className="absolute left-0 top-1/2 z-0 aspect-square w-[58%] max-w-[230px] -translate-x-[78%] -translate-y-1/2 overflow-hidden rounded-2xl opacity-40 shadow-xl transition-opacity hover:opacity-60"
-            >
-              <Artwork title={prevSong.title} hue={prevSong.hue} hue2={prevSong.hue2} imageUrl={prevSong.imageUrl} className="h-full w-full" rounded="rounded-2xl" />
-            </button>
-          )}
-          {nextSong && (
-            <button
-              onClick={next}
-              aria-label={`Next: ${nextSong.title}`}
-              className="absolute right-0 top-1/2 z-0 aspect-square w-[58%] max-w-[230px] translate-x-[78%] -translate-y-1/2 overflow-hidden rounded-2xl opacity-40 shadow-xl transition-opacity hover:opacity-60"
-            >
-              <Artwork title={nextSong.title} hue={nextSong.hue} hue2={nextSong.hue2} imageUrl={nextSong.imageUrl} className="h-full w-full" rounded="rounded-2xl" />
-            </button>
-          )}
-        <div className="relative z-[1] mx-auto w-full max-w-[min(78vw,340px)] lg:max-w-[380px]">
-          <div className="relative aspect-square w-full">
-            <div
-              className="absolute -inset-3 rounded-3xl opacity-50 blur-2xl sm:-inset-4"
-              style={current.imageUrl
-                ? { backgroundImage: `url(${imgSize(current.imageUrl, 50)})`, backgroundSize: 'cover' }
-                : { background: `linear-gradient(135deg, hsl(${current.hue} 70% 45%), hsl(${current.hue2} 70% 30%))` }}
-            />
-            <div className={`relative h-full w-full overflow-hidden rounded-2xl shadow-2xl
-              ring-1 ring-white/10 transition-transform duration-700 sm:rounded-3xl
-              ${isPlaying ? 'scale-100' : 'scale-[0.94]'}`}>
-              <Artwork
-                title={current.title} hue={current.hue} hue2={current.hue2}
-                imageUrl={current.imageUrl} className="h-full w-full" rounded="rounded-2xl" hiRes
-              />
-              <div className="absolute inset-0 rounded-2xl ring-inset ring-1 ring-white/5 sm:rounded-3xl" />
-            </div>
-          </div>
-        </div>
+          <ArtCarousel queue={queue} index={index} isPlaying={isPlaying} onPrev={prev} onNext={next} />
         </div>
 
         {/* Title + like — hidden when lyrics open */}
-        <div className={`mt-3 flex w-full max-w-[min(86vw,380px)] items-start justify-between gap-3 px-0.5
-          transition-all duration-300 lg:max-w-[380px]
+        <div className={`mt-3 flex items-start justify-between gap-3 px-0.5 ${ART_SIZE}
+          transition-all duration-300
           ${lyricsOpen ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
            <div className="min-w-0">
              <h1 className="line-clamp-2 break-words font-display text-xl font-bold leading-tight text-white sm:text-2xl">
@@ -972,7 +744,7 @@ export function NowPlayingView() {
         className={`relative z-10 shrink-0 px-4 pt-1 sm:px-8 lg:px-16 ${desktopLyrics ? 'hidden' : ''}`}
         style={{ paddingBottom: 'max(20px, env(safe-area-inset-bottom, 20px))' }}
       >
-        <div className="mx-auto w-full max-w-[min(86vw,380px)] space-y-2 sm:space-y-3">
+        <div className={`mx-auto space-y-2 sm:space-y-3 ${ART_SIZE}`}>
           {/* SeekBar subscribes to position internally */}
           <SeekBar seek={seek} songDuration={current.duration} />
           {controlsRow}
@@ -983,9 +755,6 @@ export function NowPlayingView() {
       </div>
 
       {/* ── Overlays ── */}
-      {actionSheetOpen && (
-        <ActionSheet song={current} onClose={() => setActionSheetOpen(false)} />
-      )}
 
       {queueOpen && (
         <QueueDrawer

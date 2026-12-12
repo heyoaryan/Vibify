@@ -10,6 +10,7 @@ import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { PWAInstallProvider } from './pwaInstall';
 import { NoticeModal } from './components/NoticeModal';
 import { SongMenuHost } from './components/SongMenu';
+import { flyArt, MINI_ART, NP_ART } from './flyArt';
 import { VibifyLogo } from './components/VibifyLogo';
 import { useIsLoggedIn, useAuthReady } from './auth';
 import { loadLikesFromServer } from './likes';
@@ -94,28 +95,37 @@ function NowPlayingOverlay() {
   // We keep it true until the exit animation finishes.
   const [visible, setVisible] = useState(false);
   const [exiting, setExiting] = useState(false);
+  // 'fly': artwork flies between the mini player and Now Playing; 'slide': fallback
+  const [mode, setMode] = useState<'fly' | 'slide'>('slide');
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // When the nav pushes nowplaying, show the overlay with the enter animation
   useEffect(() => {
     if (isNowPlaying) {
-      // cancel any in-flight exit
       if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+      const canFly = !!document.querySelector(MINI_ART);
+      setMode(canFly ? 'fly' : 'slide');
       setExiting(false);
       setVisible(true);
+      if (canFly) {
+        // wait for Now Playing to mount and lay out, then fly mini → big
+        requestAnimationFrame(() => requestAnimationFrame(() => { flyArt(MINI_ART, NP_ART, 460); }));
+      }
     }
   }, [isNowPlaying]);
 
-  // Called by NowPlayingView's close button
+  // Called by NowPlayingView's close button / Escape / back
   const closeOverlay = useCallback(() => {
-    if (exiting) return; // already closing
+    if (exiting) return;
+    const canFly = !!document.querySelector(MINI_ART) && !!document.querySelector(NP_ART);
+    setMode(canFly ? 'fly' : 'slide');
     setExiting(true);
-    // match np-slide-down duration (350ms)
+    if (canFly) flyArt(NP_ART, MINI_ART, 420);
     exitTimerRef.current = setTimeout(() => {
       setVisible(false);
       setExiting(false);
       back();
-    }, 340);
+    }, canFly ? 360 : 340);
   }, [exiting, back]);
 
   if (!visible) return null;
@@ -125,7 +135,9 @@ function NowPlayingOverlay() {
       <div
         className={[
           'fixed inset-0 z-50',
-          exiting ? 'animate-np-slide-down' : 'animate-np-slide-up',
+          mode === 'fly'
+            ? (exiting ? 'animate-np-fade-out' : 'animate-np-fade-in')
+            : (exiting ? 'animate-np-slide-down' : 'animate-np-slide-up'),
         ].join(' ')}
         style={{ transformOrigin: 'bottom center' }}
       >

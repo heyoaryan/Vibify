@@ -7,14 +7,14 @@ const hueOf = (s: string) => [...s].reduce((a, c) => a + c.charCodeAt(0), 0) % 3
 const initials = (s: string) => s.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join('');
 
 /** Album / playlist / artist tile that opens the collection screen. */
-export const CollectionCard = memo(function CollectionCard({ item }: { item: Collection }) {
+export const CollectionCard = memo(function CollectionCard({ item, fluid = false }: { item: Collection; fluid?: boolean }) {
   const { navigate } = useNav();
   const round = item.type === 'artist' ? 'rounded-full' : 'rounded-2xl';
   const Icon = item.type === 'artist' ? Mic2 : item.type === 'album' ? Disc3 : ListMusic;
   return (
     <button
       onClick={() => navigate({ name: 'collection', kind: item.type, id: item.id, title: item.name })}
-      className="group w-32 shrink-0 text-left sm:w-40"
+      className={`group text-left ${fluid ? 'w-full' : 'w-32 shrink-0 sm:w-40'}`}
     >
       <div className={`relative aspect-square w-full overflow-hidden ${round} bg-ink-800 shadow-card`}>
         {item.imageUrl ? (

@@ -1,4 +1,4 @@
-import { Loader2, Mic, MicOff, Music2, Play, Search as SearchIcon, X, Clock } from 'lucide-react';
+import { Loader2, Mic, MicOff, Music2, Play, Search as SearchIcon, X, Clock, ChevronRight } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { usePlayer } from '../player';
@@ -8,7 +8,8 @@ import { formatTime } from '../lib';
 import { searchSongs, getArtistSongs, searchSongsPage, searchCollections, dedupeSongs, type Collection } from '../saavn';
 import { getCachedSearch, setCachedSearch } from '../searchCache';
 import { getLikedSongs } from '../likes';
-import { CollectionShelf } from '../components/CollectionCard';
+import { CollectionCard, CollectionShelf } from '../components/CollectionCard';
+import { useNav } from '../nav';
 import { SongMoreButton } from '../components/SongMenu';
 
 interface SpeechRecognitionLike {
@@ -35,22 +36,26 @@ declare global {
   }
 }
 
-// ─── Recent searches (sessionStorage) ────────────────────────────────────────
+// ─── Recent searches (kept across visits) ────────────────────────────────────
 const RECENT_KEY = 'vibify-recent-searches';
-const MAX_RECENT = 5;
+const MAX_RECENT = 8;
 
 function getRecentSearches(): string[] {
   try {
-    const raw = sessionStorage.getItem(RECENT_KEY);
+    const raw = localStorage.getItem(RECENT_KEY);
     return raw ? JSON.parse(raw) : [];
   } catch { return []; }
+}
+
+function removeRecentSearch(q: string) {
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(getRecentSearches().filter(s => s !== q))); } catch { /* ignore */ }
 }
 
 function saveRecentSearch(q: string) {
   try {
     const list = getRecentSearches().filter(s => s.toLowerCase() !== q.toLowerCase());
     list.unshift(q);
-    sessionStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, MAX_RECENT)));
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, MAX_RECENT)));
   } catch { /* ignore */ }
 }
 
@@ -198,6 +203,9 @@ const RecentItem = memo(function RecentItem({
 // ─── Main view ────────────────────────────────────────────────────────────────
 export const SearchView = memo(function SearchView() {
   const [query, setQuery] = useState(_lastQuery);
+  const [filter, setFilter] = useState<'all' | 'songs' | 'artists' | 'albums' | 'playlists'>('all');
+  const [recentList, setRecentList] = useState<string[]>(() => getRecentSearches());
+  const { navigate } = useNav();
   const [results, setResults] = useState<Song[]>([]);
   const [collections, setCollections] = useState<{ albums: Collection[]; artists: Collection[]; playlists: Collection[] } | null>(null);
   const [page, setPage] = useState(1);
@@ -332,6 +340,7 @@ export const SearchView = memo(function SearchView() {
   useEffect(() => {
     const q = query.trim();
     _lastQuery = query;
+    setFilter('all');
     setPage(1);
     setTotalRemote(0);
     if (!q) {
@@ -435,7 +444,7 @@ export const SearchView = memo(function SearchView() {
     if (!query.trim()) {
       const r = getRecentSearches();
       setRecents(r.slice(0, 5));
-      setShowRecents(r.length > 0);
+      setShowRecents(false); // recent searches are shown as chips on the page now
       setActiveRecentIdx(-1);
     }
   }, [query]);
@@ -455,6 +464,12 @@ export const SearchView = memo(function SearchView() {
   }, []);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && query.trim()) {
+      saveRecentSearch(query.trim());
+      setRecentList(getRecentSearches());
+      inputRef.current?.blur();
+      return;
+    }
     if (!showRecents || recents.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -471,7 +486,7 @@ export const SearchView = memo(function SearchView() {
       setShowRecents(false);
       setActiveRecentIdx(-1);
     }
-  }, [showRecents, recents, activeRecentIdx, selectRecent]);
+  }, [showRecents, recents, activeRecentIdx, selectRecent, query]);
 
   // Close recents when clicking outside
   useEffect(() => {
@@ -490,8 +505,8 @@ export const SearchView = memo(function SearchView() {
   const playSong = useCallback((s: Song) => {
     if (current?.id === s.id) togglePlay();
     else playSongs(results.length > 0 ? results : [s], s.id);
-    // save to recents when user explicitly plays from search results
-    saveRecentSearch(s.title);
+    // remember what the user searched for when they play a result
+    if (query.trim()) { saveRecentSearch(query.trim()); setRecentList(getRecentSearches()); }
   }, [current, togglePlay, playSongs, results]);
 
   const toggleVoiceSearch = useCallback(() => {
@@ -608,13 +623,28 @@ export const SearchView = memo(function SearchView() {
 
   const showResults  = searched && !loading && results.length > 0;
   const showEmpty    = searched && !loading && results.length === 0;
+  const q = query.trim();
+
+  // Best single match: an artist whose name matches the query, else the first song
+  const topArtist = collections?.artists.find(a => {
+    const n = a.name.toLowerCase();
+    const t = q.toLowerCase();
+    return n === t || (t.length >= 3 && n.startsWith(t));
+  });
+  const topSong = results[0];
+  const counts = {
+    songs: results.length,
+    artists: collections?.artists.length ?? 0,
+    albums: collections?.albums.length ?? 0,
+    playlists: collections?.playlists.length ?? 0,
+  };
 
   return (
     <div className="animate-fade-in space-y-6 px-3 pb-12 sm:space-y-8 sm:px-5 lg:px-8">
 
       {/* ── Search input ── */}
       <div className="relative">
-        <SearchIcon size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-300 sm:size-5" />
+        <SearchIcon size={20} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-ink-300 sm:left-5" />
         <input
           ref={inputRef}
           autoFocus
@@ -622,12 +652,12 @@ export const SearchView = memo(function SearchView() {
           onChange={handleInputChange}
           onFocus={handleInputFocus}
           onKeyDown={handleKeyDown}
-          placeholder={voiceListening ? 'Listening...' : 'Songs, artists, albums…'}
-          className="w-full rounded-2xl border border-white/5 bg-white/[0.04]
-            py-3 pl-11 pr-24 text-sm text-ink-50 placeholder:text-ink-300
-            outline-none backdrop-blur-xl transition-colors
-            focus:border-brand-400/40 focus:bg-white/[0.06]
-            sm:py-3.5 sm:pl-12 sm:pr-28 sm:text-base"
+          placeholder={voiceListening ? 'Listening...' : 'What do you want to listen to?'}
+          className="h-12 w-full rounded-full border border-white/10 bg-white/[0.07]
+            pl-12 pr-24 text-[15px] font-medium text-ink-50 placeholder:text-ink-400
+            outline-none transition-all
+            focus:border-brand-400/50 focus:bg-white/[0.09] focus:ring-4 focus:ring-brand-400/10
+            sm:h-14 sm:pl-14 sm:pr-28 sm:text-base"
         />
         <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1 sm:right-3.5">
           {voiceListening ? (
@@ -721,18 +751,40 @@ export const SearchView = memo(function SearchView() {
       )}
 
       {/* ── Browse (no query) ── */}
-      {!query.trim() && (
+      {!q && (
         <>
+          {recentList.length > 0 && (
+            <section>
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">Recent searches</h2>
+                <button onClick={() => { localStorage.removeItem(RECENT_KEY); setRecentList([]); }}
+                  className="text-xs font-semibold text-ink-400 hover:text-ink-100">Clear all</button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {recentList.map(r => (
+                  <span key={r} className="group flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] pl-3.5 pr-1.5 transition hover:bg-white/[0.09]">
+                    <button onClick={() => setQuery(r)} className="flex items-center gap-1.5 py-2 text-sm text-ink-100">
+                      <Clock size={13} className="text-ink-400" /> {r}
+                    </button>
+                    <button onClick={() => { removeRecentSearch(r); setRecentList(getRecentSearches()); }} aria-label={`Remove ${r}`}
+                      className="grid h-6 w-6 place-items-center rounded-full text-ink-400 hover:bg-white/10 hover:text-ink-50">
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
           <section>
-            <h2 className="mb-3 font-display text-base font-bold text-ink-50 sm:text-lg">Browse genres</h2>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4">
+            <h2 className="mb-3 font-display text-base font-bold text-ink-50 sm:text-lg">Browse all</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
               {GENRES.map(g => (
                 <button key={g.label} onClick={() => playGenre(g)}
-                  className="group relative flex items-center gap-3 overflow-hidden rounded-2xl
-                    p-3.5 text-left transition-all hover:scale-[1.02] active:scale-[0.98]"
-                  style={{ background: `linear-gradient(135deg, hsl(${g.hue} 55% 28%), hsl(${(g.hue + 50) % 360} 45% 18%))` }}>
-                  <span className="text-2xl">{g.icon}</span>
-                  <span className="font-semibold text-sm text-white leading-tight">{g.label}</span>
+                  className="group relative h-24 overflow-hidden rounded-2xl p-3.5 text-left shadow-card transition-transform duration-200 hover:scale-[1.02] active:scale-[0.98] sm:h-28 sm:p-4"
+                  style={{ background: `linear-gradient(140deg, hsl(${g.hue} 60% 38%), hsl(${(g.hue + 45) % 360} 55% 18%))` }}>
+                  <span className="relative block max-w-[75%] font-display text-[15px] font-bold leading-tight text-white sm:text-lg">{g.label}</span>
+                  <span aria-hidden className="pointer-events-none absolute -bottom-2 -right-1 rotate-[18deg] select-none text-5xl leading-none transition-transform duration-300 group-hover:rotate-0 group-hover:scale-110 sm:text-6xl">{g.icon}</span>
                 </button>
               ))}
             </div>
@@ -754,6 +806,23 @@ export const SearchView = memo(function SearchView() {
         </>
       )}
 
+      {/* ── Filter chips ── */}
+      {q && (showResults || collections) && (
+        <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+          {(['all', 'songs', 'artists', 'albums', 'playlists'] as const).map(f => {
+            const n = f === 'all' ? 0 : counts[f];
+            if (f !== 'all' && n === 0) return null;
+            return (
+              <button key={f} onClick={() => setFilter(f)}
+                className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold capitalize transition active:scale-95 ${
+                  filter === f ? 'bg-ink-50 text-ink-950' : 'bg-white/[0.07] text-ink-200 hover:bg-white/[0.12]'}`}>
+                {f}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* ── Loading skeleton ── */}
       {loading && (
         <section>
@@ -769,25 +838,58 @@ export const SearchView = memo(function SearchView() {
             <SearchIcon size={24} />
           </div>
           <p className="mt-4 text-base font-semibold text-ink-200">No results for "{query}"</p>
-          <p className="mt-1 text-xs text-ink-500">Try a different song or artist name.</p>
+          <p className="mt-1 text-xs text-ink-500">Check the spelling, or try an artist or album name.</p>
         </div>
       )}
 
-      {/* ── Top songs first ── */}
-      {showResults && (
-        <section>
-          <div className="mb-2 flex items-baseline gap-2">
-            <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">Songs</h2>
-            <span className="text-xs text-ink-500">
-              {totalRemote > results.length ? `${totalRemote.toLocaleString()} found` : `${results.length} found`}
-            </span>
+      {/* ── ALL: top result + top songs ── */}
+      {showResults && filter === 'all' && (
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className="min-w-0">
+            <h2 className="mb-3 font-display text-base font-bold text-ink-50 sm:text-lg">Top result</h2>
+            {topArtist ? (
+              <button onClick={() => navigate({ name: 'collection', kind: 'artist', id: topArtist.id, title: topArtist.name })}
+                className="group relative flex w-full flex-col items-start gap-4 rounded-2xl bg-white/[0.05] p-5 text-left transition hover:bg-white/[0.09]">
+                <div className="h-24 w-24 overflow-hidden rounded-full shadow-xl sm:h-28 sm:w-28">
+                  {topArtist.imageUrl
+                    ? <img src={topArtist.imageUrl} alt="" className="h-full w-full object-cover" />
+                    : <div className="grid h-full w-full place-items-center bg-white/10 font-display text-3xl font-bold text-white">{topArtist.name[0]}</div>}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate font-display text-2xl font-bold text-white sm:text-3xl">{topArtist.name}</p>
+                  <span className="mt-2 inline-block rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-ink-100">Artist</span>
+                </div>
+                <span className="absolute bottom-5 right-5 grid h-12 w-12 place-items-center rounded-full bg-brand-400 text-ink-950 shadow-glow transition group-hover:scale-105">
+                  <ChevronRight size={22} />
+                </span>
+              </button>
+            ) : topSong && (
+              <div role="button" tabIndex={0} onClick={() => playSong(topSong)} onKeyDown={(e) => { if (e.key === 'Enter') playSong(topSong); }}
+                className="group relative flex w-full cursor-pointer flex-col items-start gap-4 rounded-2xl bg-white/[0.05] p-5 text-left transition hover:bg-white/[0.09]">
+                <Artwork title={topSong.title} hue={topSong.hue} hue2={topSong.hue2} imageUrl={topSong.imageUrl} className="h-24 w-24 shadow-xl sm:h-28 sm:w-28" rounded="rounded-xl" hiRes />
+                <div className="min-w-0 max-w-full pr-14">
+                  <p className={`truncate font-display text-2xl font-bold sm:text-3xl ${current?.id === topSong.id ? 'text-brand-400' : 'text-white'}`}>{topSong.title}</p>
+                  <p className="mt-1 truncate text-sm text-ink-300"><span className="mr-2 rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-ink-100">Song</span>{topSong.artist}</p>
+                </div>
+                <span className="absolute bottom-5 right-5 grid h-12 w-12 place-items-center rounded-full bg-brand-400 text-ink-950 shadow-glow transition group-hover:scale-105">
+                  <Play size={20} className="translate-x-[1px] fill-ink-950" />
+                </span>
+              </div>
+            )}
           </div>
-          <div className="space-y-1">{resultRows.slice(0, 5)}</div>
+          <div className="min-w-0">
+            <div className="mb-3 flex items-baseline justify-between">
+              <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">Songs</h2>
+              <button onClick={() => setFilter('songs')} className="text-xs font-semibold text-ink-400 hover:text-ink-100">
+                {totalRemote > results.length ? `See all ${totalRemote.toLocaleString()}` : 'See all'}
+              </button>
+            </div>
+            <div className="space-y-0.5">{resultRows.slice(topArtist ? 0 : 1, topArtist ? 4 : 5)}</div>
+          </div>
         </section>
       )}
 
-      {/* ── Artists / albums / playlists ── */}
-      {query.trim() && collections && (
+      {filter === 'all' && q && collections && (
         <>
           <CollectionShelf title="Artists" items={collections.artists} />
           <CollectionShelf title="Albums" items={collections.albums} />
@@ -795,28 +897,32 @@ export const SearchView = memo(function SearchView() {
         </>
       )}
 
-      {/* ── All songs (A–Z, paged) ── */}
-      {showResults && resultRows.length > 5 && (
+      {/* ── Songs (all / songs filter) ── */}
+      {showResults && (filter === 'songs' || (filter === 'all' && resultRows.length > 5)) && (
         <section>
           <div className="mb-2 flex items-baseline gap-2">
-            <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">More songs</h2>
+            <h2 className="font-display text-base font-bold text-ink-50 sm:text-lg">{filter === 'songs' ? 'Songs' : 'More songs'}</h2>
             <span className="text-xs text-ink-500">
               {totalRemote > results.length ? `${results.length} of ${totalRemote.toLocaleString()}` : `${results.length} songs`}
             </span>
           </div>
-          <div className="space-y-1">{resultRows.slice(5)}</div>
+          <div className="space-y-0.5">{filter === 'songs' ? resultRows : resultRows.slice(5)}</div>
           {hasMore && (
             <div className="flex justify-center py-5">
-              <button
-                onClick={loadMore}
-                disabled={loadingMore}
-                className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-semibold text-ink-100 transition hover:bg-white/[0.08] disabled:opacity-60"
-              >
+              <button onClick={loadMore} disabled={loadingMore}
+                className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-5 py-2.5 text-sm font-semibold text-ink-100 transition hover:bg-white/[0.08] disabled:opacity-60">
                 {loadingMore && <Loader2 size={15} className="animate-spin" />}
                 {loadingMore ? 'Loading…' : 'Load more songs'}
               </button>
             </div>
           )}
+        </section>
+      )}
+
+      {/* ── Artists / albums / playlists filters: full grids ── */}
+      {q && collections && (filter === 'artists' || filter === 'albums' || filter === 'playlists') && (
+        <section className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+          {collections[filter].map(item => <CollectionCard key={`${item.type}:${item.id}`} item={item} fluid />)}
         </section>
       )}
     </div>

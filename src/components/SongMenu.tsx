@@ -5,9 +5,10 @@
  */
 import { memo, useEffect, useState } from 'react';
 import {
-  Check, ChevronLeft, ChevronRight, Heart, ListEnd, ListPlus, ListVideo, Loader2,
+  Check, ChevronLeft, ChevronRight, Heart, Info, ListEnd, ListPlus, ListVideo, Loader2,
   MoreHorizontal, Music2, Plus, Share2, User, X,
 } from 'lucide-react';
+import { formatTime, imgSize } from '../lib';
 import type { Song } from '../types';
 import { usePlayer } from '../player';
 import { useNav } from '../nav';
@@ -152,21 +153,23 @@ function PlaylistPicker({ song, onDone, onBack }: { song: Song; onDone: () => vo
 export function SongMenuHost() {
   const [state, setState] = useState<MenuState>(_state);
   const [mode, setMode] = useState<'menu' | 'playlist'>('menu');
+  const [showInfo, setShowInfo] = useState(false);
   const { playNext, addToQueue } = usePlayer();
   const { navigate } = useNav();
   const { isLiked, toggle } = useLikes();
 
   useEffect(() => {
-    const fn = () => { setState(_state); if (_state) setMode(_state.mode); };
+    const fn = () => { setState(_state); setShowInfo(false); if (_state) setMode(_state.mode); };
     _subs.add(fn);
     return () => { _subs.delete(fn); };
   }, []);
 
   useEffect(() => {
     if (!state) return;
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') closeSongMenu(); };
-    document.addEventListener('keydown', h);
-    return () => document.removeEventListener('keydown', h);
+    // capture phase + stop: Escape closes only this sheet, not Now Playing behind it
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); closeSongMenu(); } };
+    document.addEventListener('keydown', h, true);
+    return () => document.removeEventListener('keydown', h, true);
   }, [state]);
 
   if (!state) return null;
@@ -187,20 +190,35 @@ export function SongMenuHost() {
   return (
     <div className="fixed inset-0 z-[90] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Song options">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={closeSongMenu} />
-      <div className="relative z-10 w-full overflow-hidden rounded-t-[26px] border border-white/10 bg-ink-900/95 p-4 pb-[max(16px,env(safe-area-inset-bottom))] shadow-2xl backdrop-blur-2xl animate-sheet-up
+      <div className="no-scrollbar relative z-10 max-h-[90dvh] w-full overflow-y-auto rounded-t-[26px] border border-white/10 bg-ink-900/95 p-4 pb-[max(16px,env(safe-area-inset-bottom))] shadow-2xl backdrop-blur-2xl animate-sheet-up
         sm:max-w-sm sm:rounded-3xl sm:animate-sheet-in">
-        <div className="mx-auto mb-3 h-[5px] w-10 rounded-full bg-white/20 sm:hidden" />
 
-        {/* Song header */}
-        <div className="mb-3 flex items-center gap-3 border-b border-white/[0.08] px-1 pb-3">
-          <Artwork title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl} className="h-12 w-12 shrink-0" rounded="rounded-lg" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-semibold text-white">{song.title}</p>
-            <p className="truncate text-xs text-white/55">{song.artist}</p>
+        {/* Song header — artwork-tinted */}
+        <div className="relative -mx-4 -mt-4 mb-3 overflow-hidden px-4 pb-4 pt-4 sm:pt-5">
+          {song.imageUrl && (
+            <img src={imgSize(song.imageUrl, 50)} alt="" aria-hidden
+              className="pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-40 blur-2xl" />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-b from-transparent to-ink-900/95" />
+          <div className="relative mx-auto mb-3 h-[5px] w-10 rounded-full bg-white/25 sm:hidden" />
+          <div className="relative flex items-center gap-3.5">
+            <Artwork title={song.title} hue={song.hue} hue2={song.hue2} imageUrl={song.imageUrl}
+              className="h-16 w-16 shrink-0 shadow-xl" rounded="rounded-xl" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-display text-[17px] font-bold text-white">{song.title}</p>
+              <p className="truncate text-sm text-white/65">{song.artist}</p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {song.album && song.album !== song.title && (
+                  <span className="max-w-[160px] truncate rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white/70">{song.album}</span>
+                )}
+                {song.year > 0 && <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white/70">{song.year}</span>}
+                {song.duration > 0 && <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white/70">{formatTime(song.duration)}</span>}
+              </div>
+            </div>
+            <button onClick={closeSongMenu} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center self-start rounded-full bg-white/10 text-white/70 hover:bg-white/20">
+              <X size={16} />
+            </button>
           </div>
-          <button onClick={closeSongMenu} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-full bg-white/10 text-white/70 hover:bg-white/20">
-            <X size={16} />
-          </button>
         </div>
 
         {mode === 'playlist' ? (
@@ -215,6 +233,22 @@ export function SongMenuHost() {
               onClick={() => { toggle(song); toast(liked ? 'Removed from Liked Songs' : 'Added to Liked Songs'); closeSongMenu(); }} />
             <Row icon={User} label="Go to artist" onClick={() => { closeSongMenu(); openArtist(song.artist, navigate); }} />
             <Row icon={Share2} label="Share" onClick={share} />
+            <Row icon={Info} label="Song info" onClick={() => setShowInfo(v => !v)}
+              trailing={<ChevronRight size={18} className={`text-white/40 transition-transform ${showInfo ? 'rotate-90' : ''}`} />} />
+            {showInfo && (
+              <dl className="mx-3 mb-1 mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-xl bg-white/[0.05] px-4 py-3 text-sm">
+                {([['Title', song.title], ['Artist', song.artist], ['Album', song.album], ['Year', song.year ? String(song.year) : ''],
+                  ['Length', song.duration ? formatTime(song.duration) : ''], ['Language', song.genre],
+                  ['Source', song.provider === 'jamendo' ? 'Jamendo' : 'JioSaavn']] as const)
+                  .filter(([, v]) => v)
+                  .map(([k, v]) => (
+                    <div key={k} className="contents">
+                      <dt className="text-white/45">{k}</dt>
+                      <dd className="truncate text-white/90">{v}</dd>
+                    </div>
+                  ))}
+              </dl>
+            )}
           </div>
         )}
       </div>
